@@ -6,15 +6,24 @@ the final adapter + train_info.json (not last-checkpoint/) from ``{namespace}/ti
 into ``outputs/{run}/``. It then merges in the eval dtype (T4 → fp16, L4 → bf16) and writes
 ``merge_seconds`` into ``outputs/{run}/train_info.json``.
 
+With ``--push`` the merged model is uploaded to its own private repo
+``{namespace}/tiny-gambits-{run}-merged-{bf16|fp16}`` with ``merge_info.json`` (adapter repo + commit,
+base model + commit, dtype) and the run's ``train_info.json``. PLAN: only the final 150k model is
+pushed, merged in bf16 (the base's storage dtype and the GRPO dtype on the L4; vLLM casts to fp16 on a T4).
+
 Run: python -m src.merge_adapter --config configs/sft.yaml --run-name sft-5k-lr2e-4 \
         --out /tmp/merged/sft-5k-lr2e-4 --from-hub
+     python -m src.merge_adapter --run-name sft-150k-lr2e-4 --out /tmp/merged/sft-150k-bf16 \
+        --from-hub --dtype bfloat16 --push
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -23,10 +32,41 @@ from src.evaluate import dtype_for_capability
 from src.train_sft import merge_adapter, require_secrets
 
 HUB_PATTERNS = ["adapter_config.json", "adapter_model.safetensors", "train_info.json"]
+DTYPE_TAGS = {"bfloat16": "bf16", "float16": "fp16"}
 
 
 def hub_repo_id(cfg: dict, run_name: str, namespace: str) -> str:
     return f"{namespace}/{cfg['hub']['repo_prefix']}{run_name}"
+
+
+def merged_repo_id(cfg: dict, run_name: str, namespace: str, dtype: str) -> str:
+    if dtype not in DTYPE_TAGS:
+        raise ValueError(f"push a 16-bit merge (bfloat16 | float16), not {dtype}")
+    return hub_repo_id(cfg, f"{run_name}-merged-{DTYPE_TAGS[dtype]}", namespace)
+
+
+def base_commit(model_id: str) -> str | None:
+    """Commit of the base model the merge loaded: the snapshot dir of the cached config.json."""
+    from huggingface_hub import try_to_load_from_cache
+
+    path = try_to_load_from_cache(model_id, "config.json")
+    if isinstance(path, str) and "snapshots" in Path(path).parts:
+        parts = Path(path).parts
+        return parts[parts.index("snapshots") + 1]
+    return None
+
+
+def push_merged(out_dir: str, repo_id: str, merge_info: dict, private: bool, api=None) -> str:
+    """Upload the merged model folder + merge_info.json as one commit; returns the commit id."""
+    if api is None:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+    (Path(out_dir) / "merge_info.json").write_text(json.dumps(merge_info, indent=2) + "\n")
+    api.create_repo(repo_id, private=private, exist_ok=True)
+    info = api.upload_folder(repo_id=repo_id, folder_path=out_dir,
+                             commit_message=f"Merged {merge_info['adapter_repo']} into {merge_info['base_model']} ({merge_info['dtype']})")
+    return info.oid
 
 
 def main(argv=None) -> dict:
@@ -36,18 +76,24 @@ def main(argv=None) -> dict:
     ap.add_argument("--out", required=True, help="Directory for the merged model")
     ap.add_argument("--from-hub", action="store_true", help="Download the adapter from the run's Hub repo first")
     ap.add_argument("--dtype", default=None, help="Default: from GPU compute capability (CPU: float32)")
+    ap.add_argument("--push", action="store_true", help="Upload the merged model to {run}-merged-{bf16|fp16}")
     args = ap.parse_args(argv)
     with open(args.config) as f:
         cfg = yaml.safe_load(f)
     adapter_dir = Path(cfg["output_dir"]) / args.run_name
-
-    if args.from_hub:
+    if args.push and args.dtype not in DTYPE_TAGS:
+        raise SystemExit("--push needs an explicit --dtype bfloat16 | float16")
+    adapter_repo = adapter_sha = namespace = None
+    if args.from_hub or args.push:
         require_secrets(("HF_TOKEN",))
-        from huggingface_hub import snapshot_download, whoami
+        from huggingface_hub import HfApi, snapshot_download, whoami
 
-        repo = hub_repo_id(cfg, args.run_name, cfg["hub"]["namespace"] or whoami()["name"])
-        snapshot_download(repo, allow_patterns=HUB_PATTERNS, local_dir=str(adapter_dir))
-        print(f"Downloaded {HUB_PATTERNS} from {repo} → {adapter_dir}")
+        namespace = cfg["hub"]["namespace"] or whoami()["name"]
+        adapter_repo = hub_repo_id(cfg, args.run_name, namespace)
+    if args.from_hub:
+        adapter_sha = HfApi().model_info(adapter_repo).sha
+        snapshot_download(adapter_repo, revision=adapter_sha, allow_patterns=HUB_PATTERNS, local_dir=str(adapter_dir))
+        print(f"Downloaded {HUB_PATTERNS} from {adapter_repo}@{adapter_sha[:7]} → {adapter_dir}")
     for fn in ["adapter_config.json", "adapter_model.safetensors"]:
         if not (adapter_dir / fn).exists():
             raise FileNotFoundError(f"{adapter_dir / fn} missing (pass --from-hub?)")
@@ -66,6 +112,21 @@ def main(argv=None) -> dict:
     info["merge_seconds"] = time.time() - t
     info["merge_dtype"] = dtype
     info_path.write_text(json.dumps(info, indent=2) + "\n")
+
+    if args.push:
+        repo_id = merged_repo_id(cfg, args.run_name, namespace, dtype)
+        shutil.copy(info_path, Path(args.out) / "train_info.json")
+        merge_info = {
+            "run_name": args.run_name, "adapter_repo": adapter_repo, "adapter_commit": adapter_sha,
+            "base_model": base, "base_commit": base_commit(base),
+            "dtype": dtype, "merge_seconds": info["merge_seconds"],
+            "merged_utc": datetime.now(timezone.utc).isoformat(),
+            "note": "generation_config.json is the base model's (sampling defaults); set every decoding param explicitly.",
+        }
+        info["merged_repo"] = repo_id
+        info["merged_commit"] = push_merged(args.out, repo_id, merge_info, cfg["hub"]["private"])
+        info_path.write_text(json.dumps(info, indent=2) + "\n")
+        print(f"Pushed merged model → {repo_id}@{info['merged_commit'][:7]}")
     return info
 
 

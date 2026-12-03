@@ -29,7 +29,7 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 - Run on Kaggle, single NVIDIA T4, fp16
 - **Optimizer settings (all SFT runs):** effective batch 32 (16 per device × grad-accum 2), cosine schedule, 3% warmup, AdamW 8-bit (betas 0.9/0.999, eps 1e-8), weight decay 0, grad-norm clip 1.0, max sequence length 256, length grouping on; loss on the assistant move + `<|im_end|>` only. Steps: sft_5k 387, sft_15k 1,158, sft_50k 3,854, sft (150k) 11,554 (HF Trainer counts the trailing partial accumulation as a step). Seed 0. LR **2e-4** (set by the pilot sweep, Open Items). Code: `src/train_sft.py`, config `configs/sft.yaml`, runner `notebooks/kaggle_sft.ipynb`
 - Every run pushes its **LoRA adapter only** to a private HF Hub repo `{user}/tiny-gambits-sft-{5k|15k|50k|150k}-lr{lr}`, plus the latest resumable checkpoint as `last-checkpoint/` every 100 steps. For eval, the adapter is merged into the 16-bit base locally
-- Adapter is **merged** into the base model after training → this merged model is the starting point for all GRPO runs (only the final 150k model's merged copy is pushed to the Hub)
+- Adapter is **merged** into the base model after training → this merged model is the starting point for all GRPO runs (only the final 150k model's merged copy is pushed to the Hub: **merged in bf16** (the base's storage dtype and the GRPO dtype on the L4), private repo `{user}/tiny-gambits-sft-150k-lr2e-4-merged-bf16`, with `merge_info.json` recording the adapter and base commits. On a T4, vLLM loads it as fp16. Before it is used for the pool filter or GRPO, it is checked against the fp16-merged dev eval the reported SFT numbers came from (`src/compare_runs.py`))
 
 ### GRPO
 

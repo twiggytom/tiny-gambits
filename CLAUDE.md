@@ -81,7 +81,8 @@ src/
   rewards.py          # Stockfish (dense) and binary (sparse) rewards
   train_sft.py        # SFT (Unsloth QLoRA on GPU / peft on CPU), completion-only loss, Hub checkpoints, merge
   project_compute.py  # project Kaggle GPU-h for the other SFT splits from one measured run
-  merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining
+  merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining; --push uploads {run}-merged-{bf16|fp16}
+  compare_runs.py     # puzzle-by-puzzle output comparison of two eval runs (precision / backend / determinism checks)
   wandb_log.py        # attach dev metrics to the W&B run that trained the model
   train_grpo.py
   evaluate.py         # batched interactive eval harness, metrics, saved per-puzzle results (vLLM / HF backends)
@@ -114,6 +115,7 @@ SFT (Kaggle, any scale): open `notebooks/kaggle_sft.ipynb`, set `SPLIT` (`sft_5k
 python -m src.train_sft --config configs/sft.yaml --seed 0 --backend hf-cpu --offline \
   --model Qwen/Qwen2.5-0.5B-Instruct --limit 640 --output-dir /tmp/sft_smoke/adapter --merge /tmp/sft_smoke/merged
 python -m src.merge_adapter --config configs/sft.yaml --run-name <run> --out /tmp/merged/<run> --from-hub   # re-eval a pushed adapter without retraining
+python -m src.compare_runs <ref run dir> <other run dir> --out <json>   # e.g. results/sft-150k-lr2e-4/dev vs results/raw/<run>/dev
 python -m src.project_compute --config configs/sft.yaml --train-info outputs/<run>/train_info.json --timings outputs/<run>/timings.json
 ```
 
@@ -121,4 +123,5 @@ python -m src.project_compute --config configs/sft.yaml --train-info outputs/<ru
 - The SFT LR is frozen at 2e-4 (`configs/sft.yaml` `lr`, the `--lr` default).
 - `sft` is always the full (final) SFT split: 150k puzzles. The earlier 50k final split is now `sft_50k` (identical ids); its run is `sft-50k-lr2e-4` (its `train_info.json` still says split `sft`).
 - A resumed session (`--resume`) continues the same W&B run: its id is stored in the Hub repo as `wandb_run.json` when the run starts.
+- **The final SFT model** (GRPO starting point) is `{user}/tiny-gambits-sft-150k-lr2e-4-merged-bf16` (private; bf16 merge, cast to fp16 by vLLM on a T4). Pushed with `python -m src.merge_adapter --run-name sft-150k-lr2e-4 --out <dir> --from-hub --dtype bfloat16 --push` (CPU is fine).
 - Run names are `sft-{5k|15k|50k|150k}-lr{lr}` everywhere: `outputs/`, Hub repo `{user}/tiny-gambits-{run}` (private), W&B run, `results/{run}/dev/`.

@@ -1,0 +1,8 @@
+{
+  "setup_seconds": 695.9437100887299,
+  "train_process_seconds": 13121.622181415558,
+  "merge_seconds": 36.68934869766235,
+  "eval_seconds": 193.12339186668396,
+  "commit": "b7e6732c522781947f91701595d529c66a3a5f47",
+  "eval_only": false
+}

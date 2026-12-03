@@ -1,0 +1,15 @@
+{
+  "vllm_determinism": {
+    "n": 500,
+    "identical": 500,
+    "differing": [],
+    "seconds": 138.91718006134033
+  },
+  "vllm_hf_parity": {
+    "n": 20,
+    "identical": 20,
+    "differing": [],
+    "seconds": 18.19232439994812,
+    "hf_dtype": "float16"
+  }
+}
