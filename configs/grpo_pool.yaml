@@ -1,0 +1,28 @@
+# GRPO pool difficulty filter (see docs/PLAN.md → Splits → GRPO pool filtering).
+# Run: python -m src.grpo_pool --config configs/grpo_pool.yaml --model <path|hub id> --backend vllm \
+#        --per-band 250 --split-name grpo_pilot_2k --run-name pilot-2k --seed 0
+
+data_config: configs/data.yaml
+
+n_samples: 16            # completions per position (= GRPO completions per prompt)
+
+# GRPO sampling settings (frozen 2026-12-05). Every parameter is explicit so the model's
+# generation_config.json (Qwen: top_p 0.8, top_k 20, repetition_penalty 1.05) never applies.
+sampling:
+  temperature: 1.0
+  top_p: 1.0
+  top_k: -1              # off (vLLM convention)
+  min_p: 0.0
+  repetition_penalty: 1.0
+  presence_penalty: 0.0
+  frequency_penalty: 0.0
+  max_tokens: 16         # output cap, same as eval
+
+# Keep a position if it is solved sometimes but not always (per position, of n_samples).
+keep:
+  min_correct: 1
+  max_correct: 15
+
+batch_size: 512          # positions per generate call (each expands to n_samples sequences)
+
+results_dir: results/grpo_pool

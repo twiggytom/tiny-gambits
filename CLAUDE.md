@@ -84,13 +84,14 @@ src/
   merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining; --push uploads {run}-merged-{bf16|fp16}
   compare_runs.py     # puzzle-by-puzzle output comparison of two eval runs (precision / backend / determinism checks)
   wandb_log.py        # attach dev metrics to the W&B run that trained the model
+  grpo_pool.py        # GRPO pool difficulty filter: 16 samples/position (frozen GRPO sampling), keep 1–15/16 correct; per-band yield summary
   train_grpo.py
   evaluate.py         # batched interactive eval harness, metrics, saved per-puzzle results (vLLM / HF backends)
   analysis.py         # bootstrap CIs, McNemar, plots
-configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR))
+configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params)
 requirements-gpu.txt  # pinned GPU eval env (Kaggle), from the Step 0 pip freeze
 requirements-train.txt # GPU training env (unsloth, wandb), installed in a venv on top of the eval env
-notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval)
+notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool filter / yield pilot)
 data/splits/          # saved PuzzleId lists per split
 tests/
 ```
@@ -106,6 +107,8 @@ python -m src.evaluate --config configs/eval.yaml --model <path|hub id> --backen
 # Local CPU smoke test (needs `pip install torch`; writes to ignored results/raw/):
 python -m src.evaluate --model Qwen/Qwen2.5-0.5B-Instruct --backend hf --split dev --limit 20 --run-name raw/smoke --seed 0
 ```
+
+GRPO pool filter (Kaggle, vLLM, one T4): `notebooks/kaggle_grpo_pool.ipynb`. Defaults are the 2k yield pilot (`PER_BAND=250`, `SPLIT_NAME=grpo_pilot_2k`, `RUN_NAME=pilot-2k`); the full 40k is `PER_BAND=5000`, `SPLIT_NAME=None`. Needs the `HF_TOKEN` secret (private model); run as a background job. Outputs go to `results/grpo_pool/{run}/` (`positions.jsonl`, `summary.json`, `run_info.json`). Local smoke test: `python -m src.grpo_pool --config configs/grpo_pool.yaml --model Qwen/Qwen2.5-0.5B-Instruct --backend hf --per-band 2 --limit 8 --run-name raw/pool_smoke --seed 0` (ignored `results/grpo_pool/raw/`). The script spawns multiprocessing workers (`load_split`), so ad-hoc analysis must run from a script file, not `python - <<EOF`.
 
 Kaggle eval: open `notebooks/kaggle_eval.ipynb`, set `MODEL` / `RUN_NAME` / `COMMIT` in the first cell, then Run All (GPU T4 x2, Internet on).
 

@@ -39,7 +39,7 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 | Steps | 2,000 (final value confirmed by pilot) |
 | Prompts per step | 8 |
 | Completions per prompt | 16 |
-| Sampling temperature | ~1.0 |
+| Sampling | temperature **1.0**, top_p 1.0, top_k off (-1), min_p 0, repetition_penalty 1.0, presence/frequency penalty 0, max 16 tokens. Every parameter set explicitly (never the model's `generation_config.json`) and logged. Frozen 2026-12-05; the same settings drive the pool filter (`configs/grpo_pool.yaml`) |
 | Checkpoints | Every 250 steps |
 | Seeds | 2 per condition (seeds `1` and `2`) |
 | Compute | Colab Pro, NVIDIA L4 (24 GB), bf16 |
@@ -119,7 +119,9 @@ All splits are disjoint. Save the list of PuzzleIds for each split to disk.
 | Dev | 500 | Evenly across bands (63 × 4 lower, 62 × 4 upper); pilot, sanity checks, tuning |
 | Test | 2,000 | 8 rating bands × 250; **touched only for final evaluation** |
 
-**GRPO pool filtering:** draw 40,000 candidates (5,000 per rating band; `data/splits/grpo_candidates.txt`), sample the SFT model 16 times per position, keep positions it solves **sometimes but not always**, then sample 8,000 puzzles. The same filtered pool is used for both reward conditions. Record the pool's rating distribution.
+**GRPO pool filtering:** draw 40,000 candidates (5,000 per rating band; `data/splits/grpo_candidates.txt`), split each into one position per player move (leakage rule applied), sample the SFT model (`…-merged-bf16`) 16 times per position with the GRPO sampling settings, and keep positions it solves **sometimes but not always**. The **filter unit is the position** (1–15 of 16 samples correct, where correct = solution move or any mate; decided 2026-12-05); puzzle-level yield is reported too. Then sample 8,000 for the pool (how many per band, and whether the pool counts positions or puzzles, is decided from the pilot below). The same filtered pool is used for both reward conditions. Record the pool's rating distribution. Code: `src/grpo_pool.py`, config `configs/grpo_pool.yaml`, runner `notebooks/kaggle_grpo_pool.ipynb` (Kaggle T4, vLLM; the bf16 model runs as fp16 there).
+
+**Pool-yield pilot (2026-12-05):** before the full 40k run, the filter runs on the first 250 candidates per band (2,000 puzzles, 4,870 positions; `data/splits/grpo_pilot_2k.txt`, a per-band prefix of the candidates, so a stratified random subset) to measure yield by rating band and decide which bands the pool covers. Every position is seeded from `(seed, PuzzleId, ply)`, so the full run gives the pilot positions the same samples (up to GPU batch numerics) and the pilot results carry over.
 
 > Limitation: this filter removes always-failed puzzles, which is where dense reward should have its biggest advantage, so results may understate the Stockfish reward's benefit. (Alternative considered: keep always-failed puzzles.)
 
