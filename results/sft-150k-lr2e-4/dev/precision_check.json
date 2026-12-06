@@ -1,0 +1,75 @@
+{
+  "ref": "results/sft-150k-lr2e-4/dev",
+  "other": "results/raw/sft-150k-lr2e-4-merged-bf16/dev",
+  "n": 500,
+  "identical": 498,
+  "differing": [
+    {
+      "PuzzleId": "ox4WU",
+      "ref_model_outputs": [
+        "f5e7",
+        "e7g6"
+      ],
+      "ref_outcome": "solved",
+      "other_model_outputs": [
+        "f5e7",
+        "d6f6"
+      ],
+      "other_outcome": "wrong"
+    },
+    {
+      "PuzzleId": "QbvBt",
+      "ref_model_outputs": [
+        "c3d4",
+        "f3f4",
+        "e4e5"
+      ],
+      "ref_outcome": "wrong",
+      "other_model_outputs": [
+        "c3d4",
+        "f3f4",
+        "f4e5"
+      ],
+      "other_outcome": "wrong"
+    }
+  ],
+  "correctness_flips": {
+    "first_move_correct": {
+      "ref_only": 0,
+      "other_only": 0
+    },
+    "solved": {
+      "ref_only": 1,
+      "other_only": 0
+    }
+  },
+  "missing_in_other": 0,
+  "ref_metrics": {
+    "first_move_acc": 0.254,
+    "full_solution_acc": 0.1,
+    "illegal_rate": 0.11320754716981132,
+    "unparseable_rate": 0.0
+  },
+  "ref_run": {
+    "model": "/tmp/merged/sft-150k-lr2e-4",
+    "backend": "vllm",
+    "dtype": "float16",
+    "gpu": "Tesla T4",
+    "split": "dev",
+    "limit": null
+  },
+  "other_metrics": {
+    "first_move_acc": 0.254,
+    "full_solution_acc": 0.098,
+    "illegal_rate": 0.11320754716981132,
+    "unparseable_rate": 0.0
+  },
+  "other_run": {
+    "model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+    "backend": "vllm",
+    "dtype": "float16",
+    "gpu": "Tesla T4",
+    "split": "dev",
+    "limit": null
+  }
+}
