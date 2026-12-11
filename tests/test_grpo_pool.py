@@ -11,7 +11,11 @@ from src.chess_utils import player_positions
 from src.grpo_pool import (
     VLLMSampler,
     build_positions,
+    draw_pool,
+    format_pool_summary,
     format_summary,
+    pool_summary,
+    position_id,
     position_seed,
     resolve_split_ids,
     sample_positions,
@@ -228,3 +232,88 @@ def test_vllm_sampler_sets_every_param_per_request(monkeypatch):
     out = sampler.sample([[{"role": "user", "content": "x"}]] * 2, [11, 12])
     assert len(out) == 2 and all(len(o) == 16 for o in out)
     assert created == [CONFIG["sampling"] | {"n": 16, "seed": 11}, CONFIG["sampling"] | {"n": 16, "seed": 12}]
+
+
+# --- pool draw ----------------------------------------------------------------
+
+
+def _screen(n_per_band=(30, 30), seed=0):
+    """Fake screen: band b has n_per_band[b] positions over puzzles of 3 plies, n_correct cycling 0..16."""
+    rows, i = [], 0
+    for band, count in enumerate(n_per_band):
+        for j in range(count):
+            rows.append({"PuzzleId": f"b{band}p{j // 3:03d}", "ply": j % 3, "band": band, "Rating": 1000 + 200 * band + j,
+                         "fen": "x", "target": "e2e4", "n_correct": i % 17})
+            i += 1
+    return pd.DataFrame(rows)
+
+
+def test_draw_pool_per_band_only_kept_and_unique():
+    scored = _screen((40, 40))
+    pool = draw_pool(scored, 10, KEEP, seed=0)
+    assert pool.groupby("band").size().to_dict() == {0: 10, 1: 10}
+    assert pool["n_correct"].between(1, 15).all()
+    assert not pool.duplicated(["PuzzleId", "ply"]).any()
+    assert list(pool["band"]) == sorted(pool["band"])  # ordered by band
+
+
+def test_draw_pool_deterministic_and_order_independent():
+    scored = _screen((40, 40))
+    a = draw_pool(scored, 10, KEEP, seed=0)
+    b = draw_pool(scored.sample(frac=1, random_state=123), 10, KEEP, seed=0)
+    pd.testing.assert_frame_equal(a, b)
+    c = draw_pool(scored, 10, KEEP, seed=1)
+    assert list(zip(a.PuzzleId, a.ply)) != list(zip(c.PuzzleId, c.ply))
+
+
+def test_draw_pool_raises_on_short_band():
+    scored = _screen((40, 12))
+    kept1 = int(scored[(scored.band == 1) & scored.n_correct.between(1, 15)].shape[0])
+    with pytest.raises(ValueError, match="band"):
+        draw_pool(scored, kept1 + 1, KEEP, seed=0)
+    assert len(draw_pool(scored, kept1, KEEP, seed=0)) == 2 * kept1
+
+
+def test_draw_pool_all_drawn_when_exact():
+    scored = _screen((17, 17))  # n_correct 0..16 in band 0 -> exactly 15 kept
+    pool = draw_pool(scored, 15, KEEP, seed=0)
+    assert sorted(pool[pool.band == 0]["n_correct"]) == list(range(1, 16))
+
+
+def test_pool_summary_and_position_id():
+    pool = draw_pool(_screen((40, 40)), 10, KEEP, seed=0)
+    s = pool_summary(pool, 16)
+    assert s["overall"]["positions"] == 20 and s["by_band"][0]["positions"] == 10
+    assert sum(s["by_band"][1]["by_ply"].values()) == 10
+    assert sum(s["overall"]["n_correct_hist"]) == 20 and s["overall"]["n_correct_hist"][0] == 0
+    assert s["by_band"][0]["rating"]["max"] < s["by_band"][1]["rating"]["min"]
+    assert s["by_band"][0]["puzzles"] <= 10
+    json.dumps(s)
+    assert "all" in format_pool_summary(s)
+    assert position_id("00008", 2) == "00008:2"
+
+
+def test_draw_cli_writes_pool_and_split(tmp_path, monkeypatch):
+    from src import grpo_pool_draw
+
+    cfg = dict(CONFIG, results_dir=str(tmp_path / "res"), data_config=str(tmp_path / "data.yaml"),
+               pool={"per_band": 10, "split_name": "grpo_pool"})
+    (tmp_path / "data.yaml").write_text(yaml.safe_dump({"out_dir": str(tmp_path / "splits")}))
+    (tmp_path / "splits").mkdir()
+    (tmp_path / "cfg.yaml").write_text(yaml.safe_dump(cfg))
+    run = tmp_path / "res" / "scr"
+    run.mkdir(parents=True)
+    scored = _screen((40, 40)).assign(PuzzleId=lambda d: "0" + d.PuzzleId)  # leading zero must survive
+    scored.to_json(run / "positions.jsonl", orient="records", lines=True)
+
+    argv = ["--config", str(tmp_path / "cfg.yaml"), "--run-name", "scr", "--seed", "0"]
+    grpo_pool_draw.main(argv)
+    ids = (tmp_path / "splits" / "grpo_pool.txt").read_text().split()
+    pool = pd.read_json(run / "pool.jsonl", lines=True, dtype={"PuzzleId": str})
+    assert len(ids) == 20 and ids == [f"{p}:{k}" for p, k in zip(pool.PuzzleId, pool.ply)]
+    assert all(i.startswith("0b") for i in ids)
+    summary = json.loads((run / "pool_summary.json").read_text())
+    assert summary["draw"]["per_band"] == 10 and summary["overall"]["positions"] == 20
+    grpo_pool_draw.main(argv)  # re-run verifies the same id list
+    with pytest.raises(ValueError, match="differs"):
+        grpo_pool_draw.main(argv[:-1] + ["1"])  # a different seed is refused against the saved list

@@ -1,6 +1,8 @@
 # GRPO pool difficulty filter (see docs/PLAN.md → Splits → GRPO pool filtering).
-# Run: python -m src.grpo_pool --config configs/grpo_pool.yaml --model <path|hub id> --backend vllm \
-#        --per-band 250 --split-name grpo_pilot_2k --run-name pilot-2k --seed 0
+# Screen (Kaggle): python -m src.grpo_pool --config configs/grpo_pool.yaml --model <path|hub id> --backend vllm \
+#        --per-band 1500 --split-name grpo_screen_12k --run-name screen-12k --seed 0
+# Pool draw (CPU): python -m src.grpo_pool_draw --config configs/grpo_pool.yaml --run-name screen-12k --seed 0
+# Pilot: --per-band 250 --split-name grpo_pilot_2k --run-name pilot-2k (no draw).
 
 data_config: configs/data.yaml
 
@@ -22,6 +24,13 @@ sampling:
 keep:
   min_correct: 1
   max_correct: 15
+
+# Pool draw (decided 2026-12-11): uniform random, seeded, per band, from the kept positions;
+# fails if a band has fewer than per_band kept positions. Position ids (PuzzleId:ply) go to
+# data/splits/{split_name}.txt.
+pool:
+  per_band: 2000         # x 8 bands = 16,000 positions (= 2,000 GRPO steps x 8 prompts)
+  split_name: grpo_pool
 
 batch_size: 512          # positions per generate call (each expands to n_samples sequences)
 

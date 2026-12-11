@@ -12,9 +12,11 @@ subset, see ``src.data.make_splits``), and every position gets its own seed
 derived from ``(seed, PuzzleId, ply)``, so a smaller run (the 2k pilot) is a
 subset of a larger one with the same samples, up to GPU batch numerics.
 
-Run: python -m src.grpo_pool --config configs/grpo_pool.yaml --model <path|hub id> \
-        --backend vllm --per-band 250 --split-name grpo_pilot_2k --run-name pilot-2k --seed 0
+Run (full screen): python -m src.grpo_pool --config configs/grpo_pool.yaml --model <path|hub id> \
+        --backend vllm --per-band 1500 --split-name grpo_screen_12k --run-name screen-12k --seed 0
 Writes ``results/grpo_pool/{run}/positions.jsonl``, ``summary.json`` and ``run_info.json``.
+``--ids-only`` just saves/verifies the candidate id list (no model). The pool itself
+(``draw_pool``: N kept positions per band) is drawn by ``src.grpo_pool_draw``.
 """
 
 from __future__ import annotations
@@ -185,6 +187,71 @@ def format_summary(summary: dict) -> str:
     return "\n".join(lines)
 
 
+# --- pool draw --------------------------------------------------------------
+
+POOL_COLUMNS = ["PuzzleId", "ply", "band", "Rating", "fen", "target", "n_correct"]
+
+
+def position_id(puzzle_id: str, ply: int) -> str:
+    """Pool id of a position: ``PuzzleId:ply`` (ply = index of the player move in the puzzle)."""
+    return f"{puzzle_id}:{ply}"
+
+
+def draw_pool(scored: pd.DataFrame, per_band: int, keep: dict, seed: int) -> pd.DataFrame:
+    """``per_band`` kept positions per band, drawn uniformly at random (seeded) without replacement.
+
+    Kept = ``keep.min_correct`` .. ``keep.max_correct`` correct samples. Each band is sorted by
+    (PuzzleId, ply) before sampling, so the draw does not depend on input row order. Raises if
+    any band has fewer than ``per_band`` kept positions (decided 2026-12-11: stop and decide).
+    Output is ordered by band, then draw order.
+    """
+    k = scored["n_correct"]
+    kept = scored[(k >= keep["min_correct"]) & (k <= keep["max_correct"])]
+    counts = kept.groupby("band").size().reindex(sorted(scored["band"].unique()), fill_value=0)
+    short = {int(b): int(c) for b, c in counts.items() if c < per_band}
+    if short:
+        raise ValueError(f"Bands with fewer than {per_band} kept positions (band: count): {short}")
+    parts = []
+    for band, group in kept.groupby("band", sort=True):
+        group = group.sort_values(["PuzzleId", "ply"], kind="stable").reset_index(drop=True)
+        parts.append(group.sample(n=per_band, random_state=seed + int(band)))
+    return pd.concat(parts).reset_index(drop=True)
+
+
+def pool_summary(pool: pd.DataFrame, n: int) -> dict:
+    """Per-band and overall composition of the drawn pool (counts, rating distribution, plies)."""
+
+    def block(frame: pd.DataFrame) -> dict:
+        r = frame["Rating"]
+        return {
+            "positions": int(len(frame)),
+            "puzzles": int(frame["PuzzleId"].nunique()),
+            "rating": {"min": int(r.min()), "p25": float(r.quantile(0.25)), "median": float(r.median()),
+                       "p75": float(r.quantile(0.75)), "max": int(r.max()), "mean": float(r.mean())},
+            "by_ply": {int(p): int(c) for p, c in frame["ply"].value_counts().sort_index().items()},
+            "n_correct_hist": [int(c) for c in np.bincount(frame["n_correct"], minlength=n + 1)],
+            "mean_pass_rate": float((frame["n_correct"] / n).mean()),
+        }
+
+    return {
+        "n_samples": n,
+        "overall": block(pool),
+        "by_band": {int(b): block(g) for b, g in pool.groupby("band", sort=True)},
+    }
+
+
+def format_pool_summary(summary: dict) -> str:
+    lines = [f"{'band':>4} {'pos':>6} {'puz':>6} {'r_min':>6} {'r_med':>6} {'r_max':>6} {'pass':>6} {'1/16':>5} {'15/16':>5}"]
+    rows = [(str(b), s) for b, s in summary["by_band"].items()] + [("all", summary["overall"])]
+    for name, s in rows:
+        h = s["n_correct_hist"]
+        lines.append(
+            f"{name:>4} {s['positions']:>6} {s['puzzles']:>6} {s['rating']['min']:>6} {s['rating']['median']:>6.0f} "
+            f"{s['rating']['max']:>6} {s['mean_pass_rate']:>6.3f} {h[1]:>5} {h[-2]:>5}"
+        )
+    return "\n".join(lines)
+
+
 # --- samplers ---------------------------------------------------------------
 
 
@@ -306,15 +373,22 @@ def _git_commit() -> str | None:
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="GRPO pool difficulty filter (n samples per position).")
     ap.add_argument("--config", default="configs/grpo_pool.yaml")
-    ap.add_argument("--model", required=True, help="Local path or HF Hub id")
+    ap.add_argument("--model", default=None, help="Local path or HF Hub id")
     ap.add_argument("--backend", choices=sorted(SAMPLERS), default="vllm")
     ap.add_argument("--per-band", type=int, required=True, help="Candidates per rating band (prefix of grpo_candidates)")
     ap.add_argument("--split-name", default=None,
                     help="Save/verify the selected PuzzleIds as data/splits/{name}.txt (e.g. grpo_pilot_2k)")
-    ap.add_argument("--run-name", required=True)
+    ap.add_argument("--run-name", default=None)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--limit", type=int, default=None, help="Sample only the first N positions (smoke tests)")
-    return ap.parse_args(argv)
+    ap.add_argument("--ids-only", action="store_true",
+                    help="Only save/verify data/splits/{split-name}.txt and exit (no model; --model not needed)")
+    args = ap.parse_args(argv)
+    if args.ids_only and not args.split_name:
+        ap.error("--ids-only needs --split-name")
+    if not args.ids_only and (args.model is None or args.run_name is None):
+        ap.error("--model and --run-name are required (unless --ids-only)")
+    return args
 
 
 def main(argv=None) -> None:
@@ -327,7 +401,11 @@ def main(argv=None) -> None:
     candidates = load_split(CANDIDATE_SPLIT, data_cfg)
     df = select_candidates(candidates, args.per_band)
     if args.split_name:
-        resolve_split_ids(df["PuzzleId"].tolist(), Path(data_cfg["out_dir"]) / f"{args.split_name}.txt")
+        path = Path(data_cfg["out_dir"]) / f"{args.split_name}.txt"
+        resolve_split_ids(df["PuzzleId"].tolist(), path)
+        if args.ids_only:
+            print(f"{len(df)} candidate ids ({args.per_band} per band) saved/verified at {path}")
+            return
     # Leakage rule: only the dev/test position keys are used (no outcomes, no model calls).
     exclude = eval_position_keys([load_split(s, data_cfg) for s in ("dev", "test")])
     positions, dropped = build_positions(df, exclude)
