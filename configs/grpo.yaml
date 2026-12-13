@@ -1,5 +1,8 @@
-# GRPO config (docs/PLAN.md → GRPO). Currently drives the 20-step timing test (PLAN pilot step 4).
-# Timing (Colab L4): notebooks/colab_grpo_timing.ipynb →
+# GRPO config (docs/PLAN.md → GRPO). Drives the 500-step LR pilot (PLAN pilot step 5) and the main runs.
+# LR pilot (Colab L4): notebooks/colab_grpo_pilot.ipynb → for each pilot.lrs:
+#   python -m src.train_grpo --config configs/grpo.yaml --reward binary --lr 1e-5 --max-steps 500 --seed 0 \
+#     --pilot --hub --wandb --resume auto
+# Timing test (done, §6g.6): notebooks/colab_grpo_timing.ipynb →
 #   python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>
 # Local CPU smoke: python -m src.train_grpo --config configs/grpo.yaml --backend hf-cpu --offline \
 #   --model trl-internal-testing/tiny-Qwen2ForCausalLM-2.5 --reward dense --nodes 2000 --max-steps 2 \
@@ -31,14 +34,13 @@ grpo:
   num_generations: 16         # PLAN: completions per prompt
   max_prompt_length: 256      # prompts are ~110 tokens; the script fails if any is longer
   beta: 0.0                   # KL coefficient: 0, no reference model (decided 2026-12-12)
-  # --- placeholders for the timing test only (decided later, PLAN pilot step 5) ---
-  num_iterations: 1           # mu: one optimizer step per generation batch (on-policy)
-  loss_type: null             # null -> TRL's default (recorded in run_info.json)
+  num_iterations: 1           # mu = 1, FROZEN 2026-12-13: one optimizer step per generation batch (on-policy)
+  loss_type: dapo             # FROZEN 2026-12-13 (TRL 1.15's default, now set explicitly)
 
-train:                        # optimizer: placeholders for the timing test (LR is a PLAN open item)
-  lr: 1.0e-5
-  lr_scheduler: constant
-  warmup_ratio: 0.0
+train:                        # optimizer + schedule FROZEN 2026-12-13; only the LR is open (set by the pilot)
+  lr: 1.0e-5                  # PLACEHOLDER until the pilot picks one of pilot.lrs (override: --lr)
+  lr_scheduler: constant_with_warmup
+  warmup_steps: 20            # linear warmup, then constant (TRL 1.15's GRPOConfig has no warmup_ratio)
   optim: adamw_8bit           # hf-cpu backend falls back to adamw_torch
   weight_decay: 0.0
   max_grad_norm: 1.0
@@ -48,6 +50,26 @@ train:                        # optimizer: placeholders for the timing test (LR 
   # Throughput knobs (not experimental values): 32 x 4 = 128 completions = 8 prompts x 16 per step.
   per_device_batch_size: 32
   grad_accum: 4
+  save_steps: 250             # PLAN: checkpoints every 250 steps (each adapter kept on the Hub as checkpoints/step-N/)
+
+output_dir: outputs           # gitignored; outputs/{run_name}/ unless --out
+
+hub:                          # with --hub: checkpoints + final adapter go to {namespace}/tiny-gambits-{run_name}
+  namespace: null             # null -> the HF_TOKEN owner's username (whoami)
+  repo_prefix: tiny-gambits-
+  private: true
+
+wandb:
+  project: tiny-gambits
+
+pilot:                        # PLAN pilot step 5 (designed 2026-12-13); run names grpo-pilot-{reward}-lr{lr}-s{seed}
+  reward: binary              # binary -1/0/1; the chosen LR is used by every GRPO condition
+  lrs: [3.0e-6, 1.0e-5, 3.0e-5]
+  steps: 500
+  seed: 0                     # separate from the main seeds 1, 2; same prompt order for every LR
+  eval_steps: [250, 500]      # greedy vLLM dev eval of these checkpoints
+  results_dir: results/grpo-pilot
+  mcnemar_alpha: 0.05         # top two not separated (p >= alpha) -> pick the lower LR
 
 vllm:
   gpu_memory_utilization: 0.4 # share of the L4 for the colocated vLLM engine (weights + KV cache)

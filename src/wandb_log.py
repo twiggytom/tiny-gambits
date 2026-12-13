@@ -29,6 +29,8 @@ def main(argv=None) -> None:
     ap.add_argument("--train-info", required=True)
     ap.add_argument("--metrics", required=True)
     ap.add_argument("--split", default="dev")
+    ap.add_argument("--label", default=None,
+                    help="Key prefix (default: the split), e.g. dev_step250 for a GRPO checkpoint eval")
     ap.add_argument("--timings", default=None)
     ap.add_argument("--run-id", default=None,
                     help="Correct W&B run id (recorded back into train_info.json); for runs whose recorded id is wrong")
@@ -50,7 +52,7 @@ def main(argv=None) -> None:
         raise RuntimeError(f"No wandb_run_id in {args.train_info} (trained with --offline?)")
     run = wandb.init(entity=info["wandb_entity"], project=info["wandb_project"], id=info["wandb_run_id"],
                      resume="must")
-    summary = flat_eval_metrics(metrics, args.split)
+    summary = flat_eval_metrics(metrics, args.label or args.split)
     if args.timings:
         summary.update({f"timing/{k}": v for k, v in json.load(open(args.timings)).items()})
     run.summary.update(summary)

@@ -1,10 +1,17 @@
 """GRPO training: TRL GRPOTrainer + Unsloth QLoRA with colocated vLLM sampling (docs/PLAN.md → GRPO).
 
-Built so far for the **20-step timing test** (PLAN pilot step 4, decided 2026-12-12): train on the
-16,000-position pool with the dense Stockfish reward and record wall time per optimizer step,
-split into reward (engine) time and the rest (generation + backward). The binary-reward step time
-is estimated as step time minus reward time. Hub checkpoints / resume / W&B-by-default come with
-the full training runs.
+Used for the 20-step timing test (PLAN pilot step 4, done 2026-12-12/13), the 500-step LR pilot
+(pilot step 5) and the main runs. Every run trains on the 16,000-position pool and records wall time
+per optimizer step, split into reward (engine) time and the rest.
+
+Checkpoints and resume (``--hub``): every ``train.save_steps`` (250) the trainer saves a checkpoint;
+HF pushes it to the run's private Hub repo ``{namespace}/tiny-gambits-{run}`` as ``last-checkpoint/``
+(overwritten each time; for resume), and ``CheckpointUploader`` also keeps that step's adapter as
+``checkpoints/step-{N}/`` (for the dev evals and learning curves). At the end the final adapter goes
+to the repo root, plus ``train_info.json`` and the run's logs. ``--resume auto`` continues from
+``last-checkpoint/`` if the repo has one, and skips training (downloading the logs) if the repo
+already holds a finished run. ``--wandb`` logs TRL's metrics plus the reward-case fractions to W&B;
+the W&B run id is stored in the Hub repo so a resumed session continues the same run.
 
 Pieces:
 - Prompts: the fixed v1 template (``src.prompts.build_messages``) through the tokenizer's chat
@@ -18,8 +25,11 @@ Pieces:
   guard wraps ``vllm.LLM.generate`` and checks the SamplingParams of every call; a mismatch, or no
   vLLM call by the end of step 1, stops the run.
 
-Run (Colab L4): python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>
-Writes ``timing.json``, ``log_history.json``, ``run_info.json`` into ``--out``.
+Run (Colab L4), pilot: python -m src.train_grpo --config configs/grpo.yaml --reward binary --lr 1e-5 \
+         --max-steps 500 --seed 0 --pilot --hub --wandb --resume auto
+     timing test:  python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>
+Writes ``train_info.json``, ``timing.json``, ``log_history.json``, ``run_info.json``, ``prompt_ids.jsonl``
+into ``--out`` (default ``outputs/{run}``); trainer checkpoints go to ``{out}/trainer/``.
 """
 
 from __future__ import annotations
@@ -46,12 +56,22 @@ from src.prompts import PROMPT_VERSION, build_messages
 from src.rewards import binary01_reward, binary_reward, stockfish_reward
 from src.solution_wp import _cpu_name, _git_commit, _read_jsonl, load_pool, position_id
 from src.stockfish import StockfishEvaluator, engine_settings
+from src.train_sft import (
+    hub_wandb_run_id,
+    lr_tag,
+    record_wandb_run_on_hub,
+    resolve_wandb_entity,
+    resumed_start_step,
+    start_wandb_run,
+)
 
 SAMPLING_KEYS = ("temperature", "top_p", "top_k", "min_p", "repetition_penalty",
                  "presence_penalty", "frequency_penalty", "max_tokens")
 # GRPOConfig fields that must exist in the installed TRL (else the frozen settings can't be applied).
 REQUIRED_GRPO_ARGS = ("num_generations", "max_completion_length", "temperature", "top_p", "top_k", "min_p",
-                      "repetition_penalty", "generation_kwargs", "beta", "num_iterations", "use_vllm")
+                      "repetition_penalty", "generation_kwargs", "beta", "num_iterations", "use_vllm",
+                      "loss_type", "lr_scheduler_type", "warmup_steps", "save_steps", "push_to_hub",
+                      "hub_model_id", "hub_strategy", "hub_private_repo")
 
 
 # --- data ---------------------------------------------------------------------
@@ -176,7 +196,9 @@ class GrpoReward:
             look = _Lookup(wps)
             res = [stockfish_reward(t, b, s, look, w, self.cfg) for t, b, s, w in items]
         rewards = [r for r, _ in res]
+        ids = kwargs.get("id")
         self.calls.append({
+            "prompt_ids": list(dict.fromkeys(ids)) if ids is not None else None,  # distinct, in order
             "seconds": time.perf_counter() - t0,
             "n_completions": len(items),
             "n_searches": n_search,
@@ -238,7 +260,8 @@ def top_k_off_value(config_cls):
 
 
 def grpo_kwargs(cfg: dict, sampling: dict, *, seed: int, dtype: str, backend: str, max_steps: int,
-                out_dir: str, report_to: str, top_k_off) -> dict:
+                out_dir: str, report_to: str, top_k_off, lr: float | None = None, run_name: str | None = None,
+                hub_id: str | None = None, save: bool = False) -> dict:
     g, t = cfg["grpo"], cfg["train"]
     missing = [k for k in SAMPLING_KEYS if k not in sampling]
     if missing:
@@ -251,9 +274,9 @@ def grpo_kwargs(cfg: dict, sampling: dict, *, seed: int, dtype: str, backend: st
         output_dir=out_dir,
         seed=seed,
         max_steps=max_steps,
-        learning_rate=t["lr"],
+        learning_rate=t["lr"] if lr is None else lr,
         lr_scheduler_type=t["lr_scheduler"],
-        warmup_ratio=t["warmup_ratio"],
+        warmup_steps=t["warmup_steps"],
         optim=t["optim"] if backend == "unsloth" else "adamw_torch",
         weight_decay=t["weight_decay"],
         max_grad_norm=t["max_grad_norm"],
@@ -278,11 +301,20 @@ def grpo_kwargs(cfg: dict, sampling: dict, *, seed: int, dtype: str, backend: st
         bf16=dtype == "bfloat16",
         fp16=dtype == "float16",
         logging_steps=1,
-        save_strategy="no",
+        save_strategy="steps" if save else "no",
         report_to=report_to,
+        run_name=run_name,
         remove_unused_columns=False,
         log_completions=False,
     )
+    if save:
+        kw["save_steps"] = t["save_steps"]
+        kw["save_total_limit"] = None  # keep every local checkpoint (adapter + optimizer state)
+    if hub_id:
+        if not save:
+            raise ValueError("Pushing to the Hub needs checkpoint saving")
+        kw.update(push_to_hub=True, hub_model_id=hub_id, hub_strategy="checkpoint",
+                  hub_private_repo=cfg["hub"]["private"])
     if g.get("loss_type") is not None:
         kw["loss_type"] = g["loss_type"]
     if backend != "unsloth":
@@ -303,11 +335,39 @@ def filter_supported(kw: dict, config_cls, required=REQUIRED_GRPO_ARGS) -> tuple
 # --- timing ---------------------------------------------------------------------------
 
 
-def make_step_timer(reward_fn: GrpoReward, guard: dict | None):
+REWARD_CASES = {"binary": ("solution", "checkmate", "incorrect", "illegal"),
+                "binary01": ("solution", "checkmate", "incorrect", "illegal"),
+                "dense": ("solution", "checkmate", "draw", "engine", "illegal")}
+
+
+def step_record(step: int, seconds: float, calls: list[dict], kind: str = "binary") -> dict:
+    """One optimizer step's timing, reward cases and prompt ids, from the reward calls inside it."""
+    cases = Counter()
+    for c in calls:
+        cases.update(c["cases"])
+    n = sum(c["n_completions"] for c in calls)
+    ids = [i for c in calls for i in (c.get("prompt_ids") or [])]
+    return {
+        "step": step,
+        "seconds": seconds,
+        "reward_seconds": sum(c["seconds"] for c in calls),
+        "reward_calls": len(calls),
+        "completions": n,
+        "searches": sum(c["n_searches"] for c in calls),
+        "cases": dict(cases),
+        # every case of the reward kind present (0 when absent), so W&B curves have no gaps
+        "case_frac": {k: cases.get(k, 0) / n for k in sorted(set(cases) | set(REWARD_CASES[kind]))} if n else {},
+        "prompt_ids": ids,
+    }
+
+
+def make_step_timer(reward_fn: GrpoReward, guard: dict | None, log_wandb: bool = False):
     from transformers import TrainerCallback
 
     class StepTimer(TrainerCallback):
-        """Wall time between consecutive optimizer-step ends, with the reward time inside it."""
+        """Wall time between consecutive optimizer-step ends, with the reward time inside it.
+
+        Steps are counted from this process's first step (after --resume that is not step 1)."""
 
         def __init__(self):
             self.steps: list[dict] = []
@@ -321,19 +381,19 @@ def make_step_timer(reward_fn: GrpoReward, guard: dict | None):
             now = time.perf_counter()
             calls = reward_fn.calls[self._seen:]
             self._seen = len(reward_fn.calls)
-            self.steps.append({
-                "step": state.global_step,
-                "seconds": now - self._t,
-                "reward_seconds": sum(c["seconds"] for c in calls),
-                "reward_calls": len(calls),
-                "completions": sum(c["n_completions"] for c in calls),
-                "searches": sum(c["n_searches"] for c in calls),
-            })
+            self.steps.append(step_record(state.global_step, now - self._t, calls, reward_fn.kind))
             self._t = now
-            if guard is not None and state.global_step == 1 and guard.get("calls", 0) == 0:
-                raise RuntimeError("No vLLM generate call was seen in step 1: the sampling params can't be "
+            if guard is not None and len(self.steps) == 1 and guard.get("calls", 0) == 0:
+                raise RuntimeError("No vLLM generate call was seen in the first step: the sampling params can't be "
                                    "verified (the generation path bypasses vllm.LLM.generate)")
             s = self.steps[-1]
+            if log_wandb:
+                import wandb
+
+                if wandb.run is not None:  # HF's WandbCallback uses train/global_step as the x-axis
+                    wandb.log({"train/global_step": s["step"], "time/step_s": s["seconds"],
+                               "time/reward_s": s["reward_seconds"],
+                               **{f"cases/{k}_frac": v for k, v in s["case_frac"].items()}})
             print(f"step {s['step']}: {s['seconds']:.2f} s (reward {s['reward_seconds']:.2f} s, "
                   f"{s['searches']} searches)", flush=True)
 
@@ -363,6 +423,84 @@ def summarize_timing(steps: list[dict], skip: int, total_steps: int) -> dict:
             "basis": "mean of the timed steps; binary = step time minus reward time (binary scoring is ~ms)",
         },
     }
+
+
+# --- run naming, Hub checkpoints, resume -------------------------------------------------
+
+CKPT_FILES = ("adapter_config.json", "adapter_model.safetensors")
+# Uploaded to the Hub repo root at the end; train_info.json goes last, since it marks a finished run.
+RUN_FILES = ("log_history.json", "timing.json", "run_info.json", "prompt_ids.jsonl", "train_info.json")
+
+
+def grpo_run_name(reward: str, lr: float, seed: int, pilot: bool = False) -> str:
+    """grpo-pilot-binary-lr1e-5-s0 (pilot) / grpo-dense-lr1e-5-s1 (main): output dir, Hub repo suffix, W&B run."""
+    return f"grpo-{'pilot-' if pilot else ''}{reward}-lr{lr_tag(lr)}-s{seed}"
+
+
+def checkpoint_dir_in_repo(step: int) -> str:
+    return f"checkpoints/step-{step}"
+
+
+def upload_checkpoint_adapter(api, hub_id: str, checkpoint_dir: str | Path, step: int) -> str:
+    """Keep this checkpoint's adapter in the Hub repo as checkpoints/step-{step}/ (last-checkpoint/ is overwritten)."""
+    checkpoint_dir = Path(checkpoint_dir)
+    missing = [f for f in CKPT_FILES if not (checkpoint_dir / f).exists()]
+    if missing:
+        raise FileNotFoundError(f"{checkpoint_dir} has no {missing}: can't keep the step-{step} adapter")
+    path = checkpoint_dir_in_repo(step)
+    api.upload_folder(repo_id=hub_id, folder_path=str(checkpoint_dir), path_in_repo=path,
+                      allow_patterns=list(CKPT_FILES), commit_message=f"adapter at step {step}")
+    print(f"Hub: {hub_id}/{path}", flush=True)
+    return path
+
+
+def make_checkpoint_uploader(hub_id: str, api=None):
+    from transformers import TrainerCallback
+
+    if api is None:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+
+    class CheckpointUploader(TrainerCallback):
+        def __init__(self):
+            self.uploaded: list[int] = []
+
+        def on_save(self, args, state, control, **kw):
+            if state.is_world_process_zero:
+                ck = Path(args.output_dir) / f"checkpoint-{state.global_step}"
+                upload_checkpoint_adapter(api, hub_id, ck, state.global_step)
+                self.uploaded.append(state.global_step)
+
+    return CheckpointUploader()
+
+
+def hub_run_state(api, hub_id: str) -> str:
+    """'new' (no repo / nothing trained), 'partial' (has last-checkpoint/) or 'finished' (has train_info.json)."""
+    from huggingface_hub.utils import RepositoryNotFoundError
+
+    try:
+        files = set(api.list_repo_files(hub_id))
+    except RepositoryNotFoundError:
+        return "new"
+    if "train_info.json" in files:
+        return "finished"
+    if any(f.startswith("last-checkpoint/") for f in files):
+        return "partial"
+    return "new"
+
+
+def fetch_finished_run(hub_id: str, out: Path, max_steps: int, download=None) -> dict:
+    """Download a finished run's logs into ``out``; fail if it trained a different number of steps."""
+    if download is None:
+        from huggingface_hub import hf_hub_download as download
+    out.mkdir(parents=True, exist_ok=True)
+    for fn in RUN_FILES:
+        download(hub_id, fn, local_dir=str(out))
+    info = json.loads((out / "train_info.json").read_text())
+    if info["n_steps"] != max_steps:
+        raise RuntimeError(f"{hub_id} finished at {info['n_steps']} steps, not the requested {max_steps}")
+    return info
 
 
 # --- models ---------------------------------------------------------------------------
@@ -427,12 +565,21 @@ def _jsonable(x):
 
 
 def parse_args(argv=None):
-    ap = argparse.ArgumentParser(description="GRPO training (currently: the 20-step timing test).")
+    ap = argparse.ArgumentParser(description="GRPO training (timing test, LR pilot, main runs).")
     ap.add_argument("--config", default="configs/grpo.yaml")
     ap.add_argument("--reward", choices=["dense", "binary", "binary01"], required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--max-steps", type=int, required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--lr", type=float, default=None, help="Default: the config's train.lr")
+    ap.add_argument("--pilot", action="store_true", help="Name the run grpo-pilot-... (PLAN pilot step 5)")
+    ap.add_argument("--run-name", default=None, help="Default: grpo[-pilot]-{reward}-lr{lr}-s{seed}")
+    ap.add_argument("--out", default=None, help="Default: {output_dir}/{run_name}")
+    ap.add_argument("--hub", action="store_true",
+                    help="Save checkpoints every train.save_steps and push them + the final adapter to the run's Hub repo")
+    ap.add_argument("--resume", choices=["no", "auto"], default="no",
+                    help="auto (needs --hub): continue from the repo's last-checkpoint/, or skip a finished run")
+    ap.add_argument("--save-steps", type=int, default=None, help="Save local checkpoints every N steps (smoke tests)")
+    ap.add_argument("--resume-from", default=None, help="Resume from a local checkpoint dir (smoke tests)")
     ap.add_argument("--backend", choices=["unsloth", "hf-cpu"], default="unsloth")
     ap.add_argument("--model", default=None, help="Override the Hub model (local smoke tests)")
     ap.add_argument("--offline", action="store_true", help="No HF_TOKEN needed (public / cached --model)")
@@ -440,7 +587,14 @@ def parse_args(argv=None):
     ap.add_argument("--nodes", type=int, default=None, help="Override stockfish.live.nodes (smoke tests)")
     ap.add_argument("--engines", type=int, default=None, help="Override reward.engines")
     ap.add_argument("--wandb", action="store_true", help="Log to W&B (needs WANDB_API_KEY)")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.offline and (args.hub or args.wandb):
+        ap.error("--offline can't be combined with --hub / --wandb")
+    if args.resume != "no" and not args.hub:
+        ap.error("--resume auto needs --hub")
+    if args.resume_from and args.hub:
+        ap.error("--resume-from is for local smoke tests; with --hub use --resume auto")
+    return args
 
 
 def main(argv=None) -> dict:
@@ -449,13 +603,43 @@ def main(argv=None) -> dict:
     cfg = load_config(args.config)
     sampling = load_config(cfg["sampling_from"])["sampling"]
     rcfg = load_config(cfg["rewards_config"])
-    out = Path(args.out)
+    lr = float(cfg["train"]["lr"]) if args.lr is None else args.lr
+    name = args.run_name or grpo_run_name(args.reward, lr, args.seed, args.pilot)
+    out = Path(args.out or Path(cfg["output_dir"]) / name)
     out.mkdir(parents=True, exist_ok=True)
+    if args.save_steps:
+        cfg["train"]["save_steps"] = args.save_steps
+    save = args.hub or bool(args.save_steps)
 
     if not args.offline and not os.environ.get("HF_TOKEN"):
         sys.exit("HF_TOKEN is not set (the SFT model is private); use --offline with a public --model for smoke tests")
     if args.wandb and not os.environ.get("WANDB_API_KEY"):
         sys.exit("--wandb needs WANDB_API_KEY")
+
+    hub_id, api, resume_from = None, None, args.resume_from
+    if args.hub:
+        from huggingface_hub import HfApi, snapshot_download, whoami
+
+        api = HfApi()
+        ns = cfg["hub"]["namespace"] or whoami()["name"]
+        hub_id = f"{ns}/{cfg['hub']['repo_prefix']}{name}"
+        state = hub_run_state(api, hub_id)
+        print(f"Hub repo {hub_id}: {state}", flush=True)
+        if state != "new" and args.resume == "no":
+            sys.exit(f"{hub_id} already has a {state} run; pass --resume auto (or pick another --run-name)")
+        if state == "finished":
+            info = fetch_finished_run(hub_id, out, args.max_steps)
+            print(f"{name} already finished ({info['n_steps']} steps); logs downloaded to {out}, not retraining")
+            return info | {"skipped": True}
+        api.create_repo(hub_id, private=cfg["hub"]["private"], exist_ok=True)
+        if state == "partial":
+            snapshot_download(hub_id, allow_patterns=["last-checkpoint/*"], local_dir=str(out / "trainer"))
+            resume_from = str(out / "trainer" / "last-checkpoint")
+            print(f"Resuming from {hub_id} last-checkpoint (step {resumed_start_step(resume_from)})", flush=True)
+    if args.wandb:
+        os.environ.setdefault("WANDB_PROJECT", cfg["wandb"]["project"])
+        os.environ["WANDB_ENTITY"] = resolve_wandb_entity()  # fail fast, before the model loads
+
     if args.model:
         model_name = args.model
     else:
@@ -505,26 +689,51 @@ def main(argv=None) -> dict:
 
     kw = grpo_kwargs(cfg, sampling, seed=args.seed, dtype=dtype, backend=args.backend, max_steps=args.max_steps,
                      out_dir=str(out / "trainer"), report_to="wandb" if args.wandb else "none",
-                     top_k_off=top_k_off_value(GRPOConfig))
+                     top_k_off=top_k_off_value(GRPOConfig), lr=lr, run_name=name, hub_id=hub_id, save=save)
     kw, dropped = filter_supported(kw, GRPOConfig)
     if dropped:
         print(f"GRPOConfig in this TRL has no {dropped}; not set", flush=True)
     gargs = GRPOConfig(**kw)
-    timer = make_step_timer(reward_fn, guard)
-    trainer = GRPOTrainer(model=model, processing_class=tok, reward_funcs=[reward_fn], args=gargs,
-                          train_dataset=ds, callbacks=[timer])
 
+    wb_run = None
+    if args.wandb:
+        resume_id = hub_wandb_run_id(hub_id) if (hub_id and resume_from) else None
+        wb_run = start_wandb_run(name, {
+            "reward": args.reward, "lr": lr, "seed": args.seed, "max_steps": args.max_steps, "pilot": args.pilot,
+            "model": model_name, "backend": args.backend, "dtype": dtype, "lora": cfg["lora"], "grpo": cfg["grpo"],
+            "train": cfg["train"], "sampling": sampling, "prompt_version": PROMPT_VERSION, "hub_repo": hub_id,
+            "commit": _git_commit(),
+        }, resume_id=resume_id)
+        if hub_id and wb_run.id != resume_id:  # a new run (fresh start, or the old one couldn't be reopened)
+            record_wandb_run_on_hub(hub_id, wb_run, cfg["hub"]["private"])
+
+    timer = make_step_timer(reward_fn, guard, log_wandb=args.wandb)
+    callbacks = [timer]
+    uploader = None
+    if hub_id:
+        uploader = make_checkpoint_uploader(hub_id, api)
+        callbacks.append(uploader)
+    trainer = GRPOTrainer(model=model, processing_class=tok, reward_funcs=[reward_fn], args=gargs,
+                          train_dataset=ds, callbacks=callbacks)
+
+    start_step = resumed_start_step(resume_from)
     t0 = time.time()
     try:
-        trainer.train()
+        trainer.train(resume_from_checkpoint=resume_from)
     finally:
         if engines is not None:
             engines.close()
     train_s = time.time() - t0
+    n_steps = trainer.state.global_step
+    if save:
+        trainer.save_model(str(out / "adapter"))  # final adapter (PEFT) for local merges
 
     timing = summarize_timing(timer.steps, cfg["timing"]["skip_first"], cfg["grpo"]["steps"])
-    timing |= {"reward": args.reward, "steps": timer.steps, "reward_calls": reward_fn.calls,
-               "model_load_s": load_s, "train_s": train_s, "script_s": time.time() - t_start}
+    timing |= {"reward": args.reward,
+               "steps": [{k: v for k, v in s.items() if k != "prompt_ids"} for s in timer.steps],
+               "reward_calls": [{k: v for k, v in c.items() if k != "prompt_ids"} for c in reward_fn.calls],
+               "model_load_s": load_s, "train_s": train_s, "script_s": time.time() - t_start,
+               "resumed_from_step": start_step}
     mem = None
     if args.backend == "unsloth":
         import torch
@@ -533,6 +742,7 @@ def main(argv=None) -> dict:
     run_info = {
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "argv": sys.argv[1:] if argv is None else argv,
+        "run_name": name,
         "model": model_name,
         "backend": args.backend,
         "dtype": dtype,
@@ -554,15 +764,56 @@ def main(argv=None) -> dict:
         "platform": platform.platform(),
         "git_commit": _git_commit(),
     }
+    log_history = trainer.state.log_history  # restored from the checkpoint after a resume: the whole run
+    rewards_logged = [e[k] for e in log_history for k in e if k == "reward"]
+    train_info = {
+        "run_name": name,
+        "reward": args.reward,
+        "lr": lr,
+        "seed": args.seed,
+        "pilot": args.pilot,
+        "max_steps": args.max_steps,
+        "n_steps": n_steps,
+        "resumed_from_step": start_step if resume_from else None,
+        "steps_this_process": n_steps - start_step,
+        "base_model": model_name,  # what the adapter is merged into (the merged SFT model)
+        "backend": args.backend,
+        "dtype": dtype,
+        "gpu": gpu,
+        "hub_repo": hub_id,
+        "checkpoints_on_hub": [checkpoint_dir_in_repo(s) for s in uploader.uploaded] if uploader else [],
+        "wandb_run_id": wb_run.id if wb_run else None,
+        "wandb_project": wb_run.project if wb_run else None,
+        "wandb_entity": wb_run.entity if wb_run else None,
+        "mean_reward_last_50_logged": statistics.fmean(rewards_logged[-50:]) if rewards_logged else None,
+        "train_s_this_process": train_s,
+        "step_s_mean": timing.get("step_s_mean"),
+        "git_commit": _git_commit(),
+        "finished_utc": run_info["finished_utc"],
+    }
     (out / "timing.json").write_text(json.dumps(_jsonable(timing), indent=2) + "\n")
-    (out / "log_history.json").write_text(json.dumps(_jsonable(trainer.state.log_history), indent=2) + "\n")
+    (out / "log_history.json").write_text(json.dumps(_jsonable(log_history), indent=2) + "\n")
     (out / "run_info.json").write_text(json.dumps(_jsonable(run_info), indent=2) + "\n")
+    with open(out / "prompt_ids.jsonl", "w") as f:
+        for s in timer.steps:
+            f.write(json.dumps({"step": s["step"], "prompt_ids": s["prompt_ids"]}) + "\n")
+    (out / "train_info.json").write_text(json.dumps(_jsonable(train_info), indent=2) + "\n")
+
+    if wb_run is not None:
+        wb_run.summary.update({k: train_info[k] for k in ["n_steps", "step_s_mean", "mean_reward_last_50_logged",
+                                                          "dtype", "git_commit"]})
+        wb_run.finish()
+    if hub_id:
+        trainer.push_to_hub(commit_message=f"{name}: final adapter ({n_steps} steps)")
+        for fn in RUN_FILES:  # train_info.json last: it marks the run as finished for --resume auto
+            api.upload_file(path_or_fileobj=str(out / fn), path_in_repo=fn, repo_id=hub_id, commit_message=fn)
+        print(f"Hub: final adapter + {list(RUN_FILES)} → {hub_id}", flush=True)
     if timing.get("n_steps_timed"):
         p = timing["projection"]
         print(f"step {timing['step_s_mean']:.2f} s (reward {timing['reward_s_mean']:.2f} s) over "
               f"{timing['n_steps_timed']} steps -> {p['steps']} steps: dense {p['dense_h']:.2f} h, "
               f"binary ≈ {p['binary_h_estimate']:.2f} h", flush=True)
-    return timing
+    return train_info
 
 
 if __name__ == "__main__":

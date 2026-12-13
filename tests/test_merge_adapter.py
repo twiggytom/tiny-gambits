@@ -43,3 +43,28 @@ def test_push_requires_an_explicit_16bit_dtype():
         main(["--run-name", "sft-150k-lr2e-4", "--out", "/tmp/x", "--push"])
     with pytest.raises(SystemExit):
         main(["--run-name", "sft-150k-lr2e-4", "--out", "/tmp/x", "--push", "--dtype", "float32"])
+
+
+def test_resolve_base_sft_and_grpo():
+    from src.merge_adapter import resolve_base
+
+    grpo = yaml.safe_load(open("configs/grpo.yaml"))
+    # train_info wins (GRPO runs record the merged SFT model they trained on)
+    assert resolve_base(grpo, {"base_model": "me/tiny-gambits-sft-150k-lr2e-4-merged-bf16"}, None) == \
+        "me/tiny-gambits-sft-150k-lr2e-4-merged-bf16"
+    # GRPO config without train_info: the merged SFT model, never the Qwen base
+    assert resolve_base(grpo, {}, "me") == "me/tiny-gambits-sft-150k-lr2e-4-merged-bf16"
+    with pytest.raises(ValueError):
+        resolve_base(grpo, {}, None)
+    assert resolve_base(CFG, {}, None) == "Qwen/Qwen2.5-3B-Instruct"
+
+
+def test_grpo_config_has_merge_fields():
+    grpo = yaml.safe_load(open("configs/grpo.yaml"))
+    assert grpo["output_dir"] == "outputs" and grpo["hub"]["repo_prefix"] == "tiny-gambits-"
+
+
+def test_push_refuses_subfolder_checkpoints():
+    with pytest.raises(SystemExit):
+        main(["--config", "configs/grpo.yaml", "--run-name", "r", "--out", "/tmp/x", "--push", "--dtype",
+              "bfloat16", "--subfolder", "checkpoints/step-250"])

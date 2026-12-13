@@ -9,16 +9,24 @@ from src.data import load_config
 from src.rewards import binary_reward, stockfish_reward
 from src.stockfish import default_binary_path
 from src.train_grpo import (
+    RUN_FILES,
     GrpoReward,
     _Collect,
     check_sampling_params,
+    checkpoint_dir_in_repo,
     completion_text,
+    fetch_finished_run,
     filter_supported,
     grpo_kwargs,
+    grpo_run_name,
+    hub_run_state,
     load_grpo_rows,
+    parse_args,
     prompt_text,
+    step_record,
     summarize_timing,
     top_k_off_value,
+    upload_checkpoint_adapter,
 )
 
 CFG = load_config("configs/grpo.yaml")
@@ -57,6 +65,15 @@ def test_config_consistent_with_plan_and_sft():
     assert t["per_device_batch_size"] * t["grad_accum"] == g["prompts_per_step"] * g["num_generations"] == 128
     assert g["beta"] == 0.0 and SAMPLING["max_tokens"] == 16
     assert load_config(CFG["rewards_config"])["stockfish"]["live"] == {"nodes": 250000, "hash_mb": 16}
+
+
+def test_config_frozen_pilot_values():
+    g, t, p = CFG["grpo"], CFG["train"], CFG["pilot"]
+    assert g["loss_type"] == "dapo" and g["num_iterations"] == 1
+    assert t["lr_scheduler"] == "constant_with_warmup" and t["warmup_steps"] == 20 and "warmup_ratio" not in t
+    assert t["save_steps"] == 250 and CFG["hub"]["private"] is True
+    assert p["reward"] == "binary" and p["lrs"] == [3e-6, 1e-5, 3e-5] and p["steps"] == 500 and p["seed"] == 0
+    assert p["eval_steps"] == [250, 500] and all(s % t["save_steps"] == 0 for s in p["eval_steps"])
 
 
 # ---------- data ----------
@@ -187,7 +204,9 @@ def test_grpo_kwargs_frozen_values():
     assert kw["repetition_penalty"] == 1.0 and kw["use_vllm"] and kw["bf16"] and not kw["fp16"]
     assert kw["generation_kwargs"] == {"presence_penalty": 0.0, "frequency_penalty": 0.0}
     assert kw["per_device_train_batch_size"] * kw["gradient_accumulation_steps"] == 128
-    assert "loss_type" not in kw  # null -> TRL default
+    assert kw["loss_type"] == "dapo" and kw["num_iterations"] == 1
+    assert kw["lr_scheduler_type"] == "constant_with_warmup" and kw["warmup_steps"] == 20
+    assert kw["learning_rate"] == CFG["train"]["lr"] and kw["save_strategy"] == "no" and "push_to_hub" not in kw
     cpu = kwargs("hf-cpu", 0)
     assert not cpu["use_vllm"] and cpu["optim"] == "adamw_torch" and cpu["top_k"] == 0
 
@@ -218,6 +237,114 @@ def test_filter_supported_and_top_k_off():
         top_k: int = 50
 
     assert top_k_off_value(Cfg50) == -1
+
+
+def test_grpo_kwargs_lr_save_and_hub():
+    kw = grpo_kwargs(CFG, SAMPLING, seed=0, dtype="bfloat16", backend="unsloth", max_steps=500, out_dir="/tmp/x",
+                     report_to="wandb", top_k_off=None, lr=3e-5, run_name="r", hub_id="me/tiny-gambits-r", save=True)
+    assert kw["learning_rate"] == 3e-5 and kw["run_name"] == "r" and kw["seed"] == 0
+    assert kw["save_strategy"] == "steps" and kw["save_steps"] == 250 and kw["save_total_limit"] is None
+    assert kw["push_to_hub"] and kw["hub_model_id"] == "me/tiny-gambits-r" and kw["hub_strategy"] == "checkpoint"
+    assert kw["hub_private_repo"] is True
+    with pytest.raises(ValueError, match="checkpoint saving"):
+        grpo_kwargs(CFG, SAMPLING, seed=0, dtype="bfloat16", backend="unsloth", max_steps=500, out_dir="/tmp/x",
+                    report_to="none", top_k_off=None, hub_id="me/r", save=False)
+
+
+def test_filter_supported_requires_hub_and_frozen_fields():
+    @dataclasses.dataclass
+    class Old:
+        num_generations: int = 8
+
+    for k in ("hub_private_repo", "push_to_hub", "loss_type", "warmup_steps", "save_steps"):
+        with pytest.raises(RuntimeError, match="has no"):
+            filter_supported({k: 1}, Old)
+
+
+# ---------- naming / Hub / resume ----------
+
+def test_grpo_run_name():
+    assert grpo_run_name("binary", 1e-5, 0, pilot=True) == "grpo-pilot-binary-lr1e-5-s0"
+    assert grpo_run_name("binary", 3e-6, 0, pilot=True) == "grpo-pilot-binary-lr3e-6-s0"
+    assert grpo_run_name("dense", 3e-5, 1) == "grpo-dense-lr3e-5-s1"
+    assert checkpoint_dir_in_repo(250) == "checkpoints/step-250"
+
+
+class FakeHub:
+    def __init__(self, files=None):
+        self.files, self.uploads = files, []
+
+    def list_repo_files(self, repo_id):
+        if self.files is None:
+            from huggingface_hub.utils import RepositoryNotFoundError
+            raise RepositoryNotFoundError("nope", response=SimpleNamespace(headers={}, status_code=404, request=None))
+        return self.files
+
+    def upload_folder(self, **kw):
+        self.uploads.append(kw)
+
+
+def test_hub_run_state():
+    assert hub_run_state(FakeHub(None), "me/r") == "new"
+    assert hub_run_state(FakeHub([".gitattributes", "wandb_run.json"]), "me/r") == "new"
+    assert hub_run_state(FakeHub(["last-checkpoint/adapter_model.safetensors"]), "me/r") == "partial"
+    assert hub_run_state(FakeHub(["last-checkpoint/x", "train_info.json"]), "me/r") == "finished"
+
+
+def test_upload_checkpoint_adapter(tmp_path):
+    api = FakeHub([])
+    with pytest.raises(FileNotFoundError):
+        upload_checkpoint_adapter(api, "me/r", tmp_path, 250)
+    for f in ("adapter_config.json", "adapter_model.safetensors", "optimizer.pt"):
+        (tmp_path / f).write_text("x")
+    assert upload_checkpoint_adapter(api, "me/r", tmp_path, 250) == "checkpoints/step-250"
+    up = api.uploads[0]
+    assert up["repo_id"] == "me/r" and up["path_in_repo"] == "checkpoints/step-250"
+    assert up["allow_patterns"] == ["adapter_config.json", "adapter_model.safetensors"]  # no optimizer state
+
+
+def test_fetch_finished_run(tmp_path):
+    got = []
+
+    def download(repo, fn, local_dir):
+        got.append(fn)
+        if fn == "train_info.json":
+            (tmp_path / fn).write_text(json.dumps({"n_steps": 500}))
+
+    assert fetch_finished_run("me/r", tmp_path, 500, download)["n_steps"] == 500
+    assert got == list(RUN_FILES) and got[-1] == "train_info.json"
+    with pytest.raises(RuntimeError, match="not the requested"):
+        fetch_finished_run("me/r", tmp_path, 2000, download)
+
+
+def test_parse_args_guards():
+    base = ["--reward", "binary", "--seed", "0", "--max-steps", "500"]
+    a = parse_args(base + ["--hub", "--wandb", "--resume", "auto", "--pilot", "--lr", "3e-6"])
+    assert a.hub and a.resume == "auto" and a.lr == 3e-6 and a.out is None
+    for bad in (["--offline", "--hub"], ["--offline", "--wandb"], ["--resume", "auto"],
+                ["--hub", "--resume-from", "/tmp/c"]):
+        with pytest.raises(SystemExit):
+            parse_args(base + bad)
+
+
+# ---------- per-step records ----------
+
+def test_reward_records_distinct_prompt_ids_in_order():
+    f = GrpoReward("binary", RCFG)
+    f(None, ["d1d8", "zz", "d1d7", "d1d8"], fen=[FEN] * 4, solution=["d1d8"] * 4, wp_solution=[1.0] * 4,
+      id=["a:0", "a:0", "b:1", "b:1"])
+    assert f.calls[0]["prompt_ids"] == ["a:0", "b:1"]
+
+
+def test_step_record_cases_and_ids():
+    calls = [{"seconds": 0.1, "n_completions": 4, "n_searches": 0, "cases": {"solution": 1, "illegal": 3},
+              "prompt_ids": ["a:0"]},
+             {"seconds": 0.2, "n_completions": 4, "n_searches": 0, "cases": {"incorrect": 4}, "prompt_ids": ["b:1"]}]
+    r = step_record(7, 5.0, calls, "binary")
+    assert r["step"] == 7 and r["completions"] == 8 and r["reward_seconds"] == pytest.approx(0.3)
+    assert r["prompt_ids"] == ["a:0", "b:1"] and r["cases"] == {"solution": 1, "illegal": 3, "incorrect": 4}
+    assert r["case_frac"] == {"checkmate": 0.0, "illegal": 0.375, "incorrect": 0.5, "solution": 0.125}
+    assert step_record(1, 1.0, [], "binary")["case_frac"] == {}
 
 
 # ---------- timing ----------

@@ -57,6 +57,7 @@ For routine edits within a component you've already read the plan for, you don't
 - **vLLM is the only backend for reported evals.** HF is for local CPU checks and parity tests. After the fix, parity was 20/20 vs vLLM for the untrained 3B model.
 - **Debug locally before burning GPU time.** The Mac has 24 GB RAM, and `Qwen/Qwen2.5-3B-Instruct` (+ 0.5B, a tiny test Qwen) is in the local HF cache. 3B in fp32 on CPU is fine for logit/argmax checks on ~20 prompts.
 - **Stockfish (`src/stockfish.py`):** win probability is the engine's own WDL (`UCI_ShowWDL`) expectation W + D/2 for the side to move, from a search restricted to the move (`root_moves`) in the pre-move position; every search clears the hash (`game=object()` → `ucinewgame`) on a bare FEN so results are deterministic and order-independent. Install the pinned binary with `python -m src.stockfish --install` (engine tests skip without it). Puzzle positions are nearly always winning (wp(solution) ≈ 1).
+- **GRPO LR pilot (PLAN pilot step 5):** binary reward, LR ∈ {3e-6, 1e-5, 3e-5}, 500 steps, seed 0; loss `dapo`, μ 1, constant LR with 20 warmup steps are frozen. Local CPU smoke of save/resume: `--backend hf-cpu --offline --model trl-internal-testing/tiny-Qwen2ForCausalLM-2.5 --reward binary --max-steps 4 --save-steps 2 --limit 64` (then `--resume-from <out>/trainer/checkpoint-2`), via the scratch Triton stand-in runner.
 - **TRL 1.15 GRPO needs Triton** (fused log-prob kernel, Linux only), so `src.train_grpo --backend hf-cpu` crashes on the Mac with `'NoneType' object has no attribute 'apply'`. For a local smoke test, patch `trl.trainer.utils._ChunkedLogProbFunction` with a pure-torch stand-in from a scratch runner. Don't put it in the repo. The `EnginePool` must be shut down with `terminate()`: workers never exit on their own while a python-chess engine thread is alive.
 - **Reference numbers (dev):** untrained 3B = 0% first-move accuracy (it emits `d5`/`d7d6` regardless of board); random legal move ≈ 5.0%. A trained model should be far above 5%.
 
@@ -86,19 +87,20 @@ src/
   rewards.py          # binary_reward (1 solution/any mate, 0 other, -1 illegal), binary01_reward (same, illegal = 0) and stockfish_reward (-1 illegal, 1 solution/mate, 0 game-ending draw, else 1 + 2·min(0, Δwp)); no engine call for terminal moves
   train_sft.py        # SFT (Unsloth QLoRA on GPU / peft on CPU), completion-only loss, Hub checkpoints, merge
   project_compute.py  # project Kaggle GPU-h for the other SFT splits from one measured run
-  merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining; --push uploads {run}-merged-{bf16|fp16}
+  merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining; --push uploads {run}-merged-{bf16|fp16}; GRPO: --config configs/grpo.yaml (base = the merged SFT model) --subfolder checkpoints/step-N
   compare_runs.py     # puzzle-by-puzzle output comparison of two eval runs (precision / backend / determinism checks)
   wandb_log.py        # attach dev metrics to the W&B run that trained the model
   grpo_pool.py        # GRPO pool difficulty filter: 16 samples/position (frozen GRPO sampling), keep 1–15/16 correct; per-band yield summary; --ids-only
   grpo_pool_draw.py   # draw the pool from a screen: 2,000 kept positions per band (seeded) -> data/splits/grpo_pool.txt
-  train_grpo.py       # GRPO: TRL GRPOTrainer + Unsloth QLoRA, vLLM colocated; dense reward on a parallel Stockfish pool (two passes over stockfish_reward); vLLM sampling-param guard; per-step timing (currently the 20-step timing test)
+  train_grpo.py       # GRPO: TRL GRPOTrainer + Unsloth QLoRA, vLLM colocated; dense reward on a parallel Stockfish pool (two passes over stockfish_reward); vLLM sampling-param guard; per-step timing + reward cases + prompt ids; --hub (checkpoints every 250 → last-checkpoint/ + kept checkpoints/step-N/), --resume auto, --wandb; run names grpo[-pilot]-{reward}-lr{lr}-s{seed}
+  grpo_pilot_analyze.py # 500-step LR pilot: table per LR × step, exact McNemar, selection rule (top step-500 first-move; top two not separated → lower LR), step-count flags, prompt-order check → results/grpo-pilot/summary.json, curves.csv
   evaluate.py         # batched interactive eval harness, metrics, saved per-puzzle results (vLLM / HF backends)
   analysis.py         # bootstrap CIs, McNemar, plots
-configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 + profiles solution (2M nodes, 256 MB) / pilot (256 MB) / live (250k nodes, 16 MB; frozen) + reward values, grpo.yaml = GRPO (beta 0, 8×16 per step, placeholders LR 1e-5 / μ 1 / TRL default loss; sampling read from grpo_pool.yaml))
+configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 + profiles solution (2M nodes, 256 MB) / pilot (256 MB) / live (250k nodes, 16 MB; frozen) + reward values, grpo.yaml = GRPO (beta 0, 8×16 per step, loss dapo / μ 1 / constant LR + 20 warmup frozen, LR placeholder 1e-5 until the pilot, save every 250, hub/wandb, pilot: block; sampling read from grpo_pool.yaml))
 requirements-gpu.txt  # pinned GPU eval env (Kaggle), from the Step 0 pip freeze
 requirements-train.txt # GPU training env (unsloth, wandb), installed in a venv on top of the eval env
 requirements-grpo.txt # GRPO env on Colab, fully pinned: SFT trainer stack + vllm 0.33.0 (0.34.0 needs huggingface-hub>=2, impossible next to unsloth's datasets<5 cap). Check pin changes with `uv pip compile --python-platform x86_64-manylinux_2_28` (pip --platform evaluates markers against the Mac)
-notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw; colab_sf_timing.ipynb = Stockfish timing on a Colab L4 runtime; colab_grpo_timing.ipynb = 20 GRPO steps on the L4, dense reward, step time split into reward / rest, zip to Drive, disconnect)
+notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw; colab_sf_timing.ipynb = Stockfish timing on a Colab L4 runtime; colab_grpo_timing.ipynb = 20 GRPO steps on the L4, dense reward, step time split into reward / rest, zip to Drive, disconnect; colab_grpo_pilot.ipynb = the 500-step LR pilot: SFT step-0 eval, then per LR train → merge + vLLM dev eval at 250/500 → Drive, analysis, disconnect)
 data/splits/          # saved PuzzleId lists per split
 tests/
 ```
@@ -114,6 +116,8 @@ python -m src.solution_wp --config configs/rewards.yaml --verify      # 50 fixed
 python -m src.node_pilot --config configs/rewards.yaml --build-input --seed 0   # pilot input (needs the 2M file); commit before Colab
 python -m src.node_pilot --config configs/rewards.yaml --run --workers 8        # local accuracy (10M ref + candidates); --analyze re-runs analysis
 python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>   # GRPO timing (Colab L4 via notebooks/colab_grpo_timing.ipynb; needs HF_TOKEN)
+python -m src.train_grpo --config configs/grpo.yaml --reward binary --lr 1e-5 --max-steps 500 --seed 0 --pilot --hub --wandb --resume auto   # one LR-pilot run (Colab L4 via notebooks/colab_grpo_pilot.ipynb; HF_TOKEN with write access + WANDB_API_KEY)
+python -m src.grpo_pilot_analyze --config configs/grpo.yaml   # LR pilot analysis + selection rule (reads results/grpo-pilot/)
 python -m src.data --config configs/data.yaml --seed 0   # build data/splits/ (~1 min)
 python -m src.sft_data --config configs/data.yaml --split sft --seed 0   # build data/processed/sft.jsonl (150k puzzles; also sft_50k, sft_15k, sft_5k)
 python -m src.evaluate --config configs/eval.yaml --model <path|hub id> --backend vllm --split dev --run-name <name> --seed 0   # GPU eval; test split needs --final

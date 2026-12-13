@@ -46,7 +46,10 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 | Trainer | TRL `GRPOTrainer` + Unsloth QLoRA (4-bit base, a fresh LoRA with the SFT settings on the merged SFT model); **completions sampled with vLLM colocated** in the same process (Unsloth `fast_inference`) (decided 2026-12-12). Code: `src/train_grpo.py`, config `configs/grpo.yaml`, env `requirements-grpo.txt` (= the SFT trainer stack + vllm 0.33.0; 0.34.0 can't be installed next to unsloth, see WRITEUP §6g.5) |
 | KL penalty | **beta = 0** (no reference model) (decided 2026-12-12) |
 | Batch | 128 completions per optimizer step (8 prompts × 16); micro-batch 32 × grad-accum 4 (throughput knob only) |
-| Still open | LR, loss variant, updates per generation batch (μ): the 20-step timing test uses placeholders LR 1e-5 (constant), TRL's default loss (`dapo` in TRL 1.15), μ = 1; decided in pilot step 5 |
+| Loss | **`dapo`** (TRL 1.15's default; token-level, normalized over the generation batch), `scale_rewards` group, ε 0.2 (TRL defaults) (frozen 2026-12-13) |
+| Updates per generation batch (μ) | **1** (on-policy: one optimizer step per generation of 8 × 16), so optimizer steps = generation batches (frozen 2026-12-13) |
+| LR schedule | **Constant with a 20-step linear warmup** (`constant_with_warmup`, `warmup_steps` 20); AdamW 8-bit (0.9/0.999, eps 1e-8), weight decay 0, grad clip 1.0 (frozen 2026-12-13) |
+| Still open | **LR**: set by the 500-step pilot (pilot step 5) from {3e-6, 1e-5, 3e-5} |
 
 - **No checkpoint selection.** Every GRPO run uses the final checkpoint at the same step count.
 - Intermediate checkpoints are used only for learning-curve plots.
@@ -207,13 +210,13 @@ Write these down **before** running the main experiment. Draft:
 2. SFT data-scaling curve at **3B**: 5k / 15k / 50k / 150k at the chosen LR, evaluated on dev. The **150k** run **is** the final SFT model (condition 1); no separate main SFT run. (Changed 2026-11-26 from 50k: 50k reached only 16.2% dev first-move / 5.6% full-solution with the curve still rising, and a weak SFT model risks an under-filled, easy-skewed GRPO pool)
 3. SFT sanity checks on dev
 4. 20-step GRPO timing test at 3B on the L4 (check compute units used per hour in Colab's resource monitor). Built 2026-12-12: `notebooks/colab_grpo_timing.ipynb` runs `src.train_grpo` for 20 steps with the **dense reward** (250k nodes, Stockfish on one engine per vCPU), logging wall time per step split into reward time and the rest; the binary-reward step is estimated as step time minus reward time. It also runs the pre-session Stockfish check (`solution_wp --verify`). **Done 2026-12-13:** 6.64 s per dense step (2.21 s Stockfish) on the L4, so ≈ 3.7 h per dense and ≈ 2.5 h per binary 2,000-step run (WRITEUP §6g.6)
-5. 500-step GRPO run → set final step count
+5. 500-step GRPO LR pilot (designed 2026-12-13) → set the GRPO LR and the final step count. **Binary −1/0/1 reward only** (the chosen values apply to all GRPO conditions); LR ∈ {3e-6, 1e-5, 3e-5}, 500 steps each, **seed 0** (same prompt order for every LR), loss `dapo`, μ 1, constant LR with 20 warmup steps. Adapters pushed every 250 steps; greedy vLLM dev eval (500 puzzles) at steps 250 and 500, in-session on the Colab L4 (bf16). **Selection:** highest step-500 dev first-move accuracy; if the top two are not separated (exact McNemar p ≥ 0.05), the lower LR; full-solution accuracy as the next tiebreak; training reward, illegal rate and grad norm are diagnostics. **Step count:** keep 2,000 unless the chosen LR's dev accuracy clearly peaks and falls by step 500, or collapse / rising illegal outputs appear. One Colab session for all 3 LRs (`notebooks/colab_grpo_pilot.ipynb`, ≈ 2.5 h)
 6. Set the open items below, then freeze them in this file
 
 ## Open Items
 
 - [x] SFT learning rate: **2e-4** (frozen 2026-11-25). The sft_5k sweep (1e-4 / 2e-4 / 5e-4) could not separate the LRs on dev: first-move 0.2% / 0.6% / 0.8%, all below the random-legal baseline, McNemar p ≥ 0.375 for every pair, full-solution 0 for all. The first-move rule was therefore uninformative; 2e-4 was chosen for the lowest training loss (1.31 vs 1.36 / 1.37, mean of the last 10 logged) and the most varied outputs (49 distinct first moves vs 10 / 25). Set in `configs/sft.yaml` `lr`
-- [ ] GRPO learning rate
+- [ ] GRPO learning rate (500-step pilot on the binary reward, LR ∈ {3e-6, 1e-5, 3e-5}; loss `dapo`, μ 1 and the schedule were frozen 2026-12-13)
 - [ ] H4 hypothesis for condition 4 (binary 0/1 vs. binary −1/0/1)
 - [x] Stockfish node limit: **250,000 nodes** for the model's move, 16 MB hash (frozen 2026-12-12; solution wp pre-computed at 2M)
 - [x] Stockfish version: **19** (frozen 2026-12-12), Threads 1, Hash 16 MB, engine WDL

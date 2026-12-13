@@ -1,4 +1,4 @@
-"""Merge a trained SFT adapter into the 16-bit base for eval, without retraining.
+"""Merge a trained SFT or GRPO adapter into its 16-bit base for eval, without retraining.
 
 Used when a session ended after training (the adapter and train_info.json are on the Hub but the
 local outputs are gone), and for re-evaluating any pushed adapter. With ``--from-hub`` it downloads
@@ -11,8 +11,15 @@ With ``--push`` the merged model is uploaded to its own private repo
 base model + commit, dtype) and the run's ``train_info.json``. PLAN: only the final 150k model is
 pushed, merged in bf16 (the base's storage dtype and the GRPO dtype on the L4; vLLM casts to fp16 on a T4).
 
+GRPO runs (``--config configs/grpo.yaml``): the base is the merged SFT model the adapter was trained
+on (``base_model`` in the run's train_info.json, else ``{namespace}/{model.hub_repo}``), never the Qwen
+base. ``--subfolder checkpoints/step-250`` merges an intermediate adapter kept on the Hub instead of the
+final one (the run's train_info.json is left unchanged then).
+
 Run: python -m src.merge_adapter --config configs/sft.yaml --run-name sft-5k-lr2e-4 \
         --out /tmp/merged/sft-5k-lr2e-4 --from-hub
+     python -m src.merge_adapter --config configs/grpo.yaml --run-name grpo-pilot-binary-lr1e-5-s0 \
+        --subfolder checkpoints/step-250 --out /tmp/merged/step-250 --from-hub --dtype bfloat16
      python -m src.merge_adapter --run-name sft-150k-lr2e-4 --out /tmp/merged/sft-150k-bf16 \
         --from-hub --dtype bfloat16 --push
 """
@@ -43,6 +50,21 @@ def merged_repo_id(cfg: dict, run_name: str, namespace: str, dtype: str) -> str:
     if dtype not in DTYPE_TAGS:
         raise ValueError(f"push a 16-bit merge (bfloat16 | float16), not {dtype}")
     return hub_repo_id(cfg, f"{run_name}-merged-{DTYPE_TAGS[dtype]}", namespace)
+
+
+def resolve_base(cfg: dict, info: dict, namespace: str | None) -> str:
+    """The 16-bit model the adapter is merged into: train_info's base_model, else the config's base.
+
+    SFT configs name the Qwen base (``model.base``); GRPO configs name the merged SFT model on the Hub
+    (``model.hub_repo`` under the HF_TOKEN owner's namespace)."""
+    if info.get("base_model"):
+        return info["base_model"]
+    m = cfg["model"]
+    if m.get("base"):
+        return m["base"]
+    if not namespace:
+        raise ValueError("No base_model in train_info.json and no namespace to resolve model.hub_repo")
+    return f"{namespace}/{m['hub_repo']}"
 
 
 def base_commit(model_id: str) -> str | None:
@@ -77,12 +99,16 @@ def main(argv=None) -> dict:
     ap.add_argument("--from-hub", action="store_true", help="Download the adapter from the run's Hub repo first")
     ap.add_argument("--dtype", default=None, help="Default: from GPU compute capability (CPU: float32)")
     ap.add_argument("--push", action="store_true", help="Upload the merged model to {run}-merged-{bf16|fp16}")
+    ap.add_argument("--subfolder", default=None, help="Adapter in this repo folder (e.g. checkpoints/step-250)")
     args = ap.parse_args(argv)
     with open(args.config) as f:
         cfg = yaml.safe_load(f)
-    adapter_dir = Path(cfg["output_dir"]) / args.run_name
+    run_dir = Path(cfg["output_dir"]) / args.run_name
+    adapter_dir = run_dir / args.subfolder if args.subfolder else run_dir
     if args.push and args.dtype not in DTYPE_TAGS:
         raise SystemExit("--push needs an explicit --dtype bfloat16 | float16")
+    if args.push and args.subfolder:
+        raise SystemExit("--push is for final adapters only, not --subfolder checkpoints")
     adapter_repo = adapter_sha = namespace = None
     if args.from_hub or args.push:
         require_secrets(("HF_TOKEN",))
@@ -92,8 +118,10 @@ def main(argv=None) -> dict:
         adapter_repo = hub_repo_id(cfg, args.run_name, namespace)
     if args.from_hub:
         adapter_sha = HfApi().model_info(adapter_repo).sha
-        snapshot_download(adapter_repo, revision=adapter_sha, allow_patterns=HUB_PATTERNS, local_dir=str(adapter_dir))
-        print(f"Downloaded {HUB_PATTERNS} from {adapter_repo}@{adapter_sha[:7]} → {adapter_dir}")
+        patterns = HUB_PATTERNS if not args.subfolder else (
+            [f"{args.subfolder}/{f}" for f in HUB_PATTERNS if f != "train_info.json"] + ["train_info.json"])
+        snapshot_download(adapter_repo, revision=adapter_sha, allow_patterns=patterns, local_dir=str(run_dir))
+        print(f"Downloaded {patterns} from {adapter_repo}@{adapter_sha[:7]} → {run_dir}")
     for fn in ["adapter_config.json", "adapter_model.safetensors"]:
         if not (adapter_dir / fn).exists():
             raise FileNotFoundError(f"{adapter_dir / fn} missing (pass --from-hub?)")
@@ -104,12 +132,22 @@ def main(argv=None) -> dict:
 
         dtype = dtype_for_capability(torch.cuda.get_device_capability()) if torch.cuda.is_available() else "float32"
 
-    info_path = adapter_dir / "train_info.json"
+    info_path = run_dir / "train_info.json"
     info = json.loads(info_path.read_text()) if info_path.exists() else {}
-    base = info.get("base_model") or cfg["model"]["base"]
+    if namespace is None and not info.get("base_model") and not cfg["model"].get("base"):
+        from huggingface_hub import whoami
+
+        namespace = cfg["hub"]["namespace"] or whoami()["name"]
+    base = resolve_base(cfg, info, namespace)
     t = time.time()
     merge_adapter(str(adapter_dir), base, args.out, dtype)
-    info["merge_seconds"] = time.time() - t
+    merge_seconds = time.time() - t
+    if args.subfolder:  # an intermediate checkpoint: record the merge next to the merged model, not in train_info
+        rec = {"run_name": args.run_name, "subfolder": args.subfolder, "adapter_repo": adapter_repo,
+               "adapter_commit": adapter_sha, "base_model": base, "dtype": dtype, "merge_seconds": merge_seconds}
+        (Path(args.out) / "merge_info.json").write_text(json.dumps(rec, indent=2) + "\n")
+        return rec
+    info["merge_seconds"] = merge_seconds
     info["merge_dtype"] = dtype
     info_path.write_text(json.dumps(info, indent=2) + "\n")
 
