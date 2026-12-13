@@ -48,7 +48,7 @@ def test_config_file_values():
     cfg = load_config("configs/rewards.yaml")["reward"]
     assert cfg == CFG
     sf = load_config("configs/rewards.yaml")["stockfish"]
-    assert sf["live"]["nodes"] is None  # set by the pilot
+    assert sf["live"]["nodes"] == 250_000  # frozen 2026-12-12 from the node-limit pilot
     assert sf["solution"]["nodes"] == 2_000_000 and sf["solution"]["hash_mb"] == 256
     assert sf["live"]["hash_mb"] == 16 and sf["pilot"]["reference"] == {"nodes": 10_000_000, "hash_mb": 256} and sf["pilot"]["candidate_hash_mb"] == 16 and sf["threads"] == 1
 

@@ -29,7 +29,7 @@ stockfish:
     candidate_hash_mb: 16  # = live GRPO hash
     timing_per_candidate: 200  # Colab L4 timing: searches per candidate, one engine per vCPU
   live:                  # GRPO: only the model's move is searched
-    nodes: null          # set from the node-limit pilot. null -> the evaluator refuses to start
+    nodes: 250000        # frozen 2026-12-12 from the node-limit pilot (docs/WRITEUP.md §6f.9-§6f.10)
     hash_mb: 16
 
 # Rewards (frozen 2026-12-12; src/rewards.py, docs/PLAN.md → Rewards).

@@ -57,6 +57,7 @@ For routine edits within a component you've already read the plan for, you don't
 - **vLLM is the only backend for reported evals.** HF is for local CPU checks and parity tests. After the fix, parity was 20/20 vs vLLM for the untrained 3B model.
 - **Debug locally before burning GPU time.** The Mac has 24 GB RAM, and `Qwen/Qwen2.5-3B-Instruct` (+ 0.5B, a tiny test Qwen) is in the local HF cache. 3B in fp32 on CPU is fine for logit/argmax checks on ~20 prompts.
 - **Stockfish (`src/stockfish.py`):** win probability is the engine's own WDL (`UCI_ShowWDL`) expectation W + D/2 for the side to move, from a search restricted to the move (`root_moves`) in the pre-move position; every search clears the hash (`game=object()` → `ucinewgame`) on a bare FEN so results are deterministic and order-independent. Install the pinned binary with `python -m src.stockfish --install` (engine tests skip without it). Puzzle positions are nearly always winning (wp(solution) ≈ 1).
+- **TRL 1.15 GRPO needs Triton** (fused log-prob kernel, Linux only), so `src.train_grpo --backend hf-cpu` crashes on the Mac with `'NoneType' object has no attribute 'apply'`. For a local smoke test, patch `trl.trainer.utils._ChunkedLogProbFunction` with a pure-torch stand-in from a scratch runner. Don't put it in the repo. The `EnginePool` must be shut down with `terminate()`: workers never exit on their own while a python-chess engine thread is alive.
 - **Reference numbers (dev):** untrained 3B = 0% first-move accuracy (it emits `d5`/`d7d6` regardless of board); random legal move ≈ 5.0%. A trained model should be far above 5%.
 
 ### Kaggle workflow
@@ -90,13 +91,14 @@ src/
   wandb_log.py        # attach dev metrics to the W&B run that trained the model
   grpo_pool.py        # GRPO pool difficulty filter: 16 samples/position (frozen GRPO sampling), keep 1–15/16 correct; per-band yield summary; --ids-only
   grpo_pool_draw.py   # draw the pool from a screen: 2,000 kept positions per band (seeded) -> data/splits/grpo_pool.txt
-  train_grpo.py
+  train_grpo.py       # GRPO: TRL GRPOTrainer + Unsloth QLoRA, vLLM colocated; dense reward on a parallel Stockfish pool (two passes over stockfish_reward); vLLM sampling-param guard; per-step timing (currently the 20-step timing test)
   evaluate.py         # batched interactive eval harness, metrics, saved per-puzzle results (vLLM / HF backends)
   analysis.py         # bootstrap CIs, McNemar, plots
-configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 + profiles solution (2M nodes, 256 MB) / pilot (256 MB) / live (16 MB, `nodes: null` until the node-limit pilot) + reward values)
+configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 + profiles solution (2M nodes, 256 MB) / pilot (256 MB) / live (250k nodes, 16 MB; frozen) + reward values, grpo.yaml = GRPO (beta 0, 8×16 per step, placeholders LR 1e-5 / μ 1 / TRL default loss; sampling read from grpo_pool.yaml))
 requirements-gpu.txt  # pinned GPU eval env (Kaggle), from the Step 0 pip freeze
 requirements-train.txt # GPU training env (unsloth, wandb), installed in a venv on top of the eval env
-notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw; colab_sf_timing.ipynb = Stockfish timing on a Colab L4 runtime)
+requirements-grpo.txt # GRPO env on Colab (unsloth + trl + vllm 0.34.0 candidate pins; torch/transformers frozen after the timing run)
+notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw; colab_sf_timing.ipynb = Stockfish timing on a Colab L4 runtime; colab_grpo_timing.ipynb = 20 GRPO steps on the L4, dense reward, step time split into reward / rest, zip to Drive, disconnect)
 data/splits/          # saved PuzzleId lists per split
 tests/
 ```
@@ -111,6 +113,7 @@ python -m src.solution_wp --config configs/rewards.yaml --workers 8   # pool sol
 python -m src.solution_wp --config configs/rewards.yaml --verify      # 50 fixed positions must match exactly (Colab, before GRPO)
 python -m src.node_pilot --config configs/rewards.yaml --build-input --seed 0   # pilot input (needs the 2M file); commit before Colab
 python -m src.node_pilot --config configs/rewards.yaml --run --workers 8        # local accuracy (10M ref + candidates); --analyze re-runs analysis
+python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>   # GRPO timing (Colab L4 via notebooks/colab_grpo_timing.ipynb; needs HF_TOKEN)
 python -m src.data --config configs/data.yaml --seed 0   # build data/splits/ (~1 min)
 python -m src.sft_data --config configs/data.yaml --split sft --seed 0   # build data/processed/sft.jsonl (150k puzzles; also sft_50k, sft_15k, sft_5k)
 python -m src.evaluate --config configs/eval.yaml --model <path|hub id> --backend vllm --split dev --run-name <name> --seed 0   # GPU eval; test split needs --final

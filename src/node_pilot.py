@@ -191,9 +191,10 @@ def run_searches(tasks: list[dict], base: dict, out_dir: Path, workers: int, run
                 f.write(json.dumps(res) + "\n")
                 f.flush()
                 done[task_key(res)] = res
-                if i % 100 == 0 or i == len(todo):
+                if i % 20 == 0 or i == len(todo):
                     el = time.time() - t0
-                    print(f"  {i}/{len(todo)}  {el / 60:.1f} min", flush=True)
+                    left = sum(1 for t in todo[i:] if t["nodes"] >= 1_000_000)
+                    print(f"  {i}/{len(todo)}  {el / 60:.1f} min  ({left} reference searches left)", flush=True)
     run_searches.last_wall_s = time.time() - t0
     run_searches.last_n = len(todo)
     missing = [task_key(t) for t in tasks if task_key(t) not in done]

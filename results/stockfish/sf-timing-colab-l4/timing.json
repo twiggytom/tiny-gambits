@@ -1,0 +1,64 @@
+{
+  "vcpus": 12,
+  "engines": 12,
+  "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+  "ram_gb": 53.0,
+  "hash_mb": 16,
+  "threads_per_engine": 1,
+  "samples_per_candidate": 200,
+  "projection": {
+    "searches_per_step": 34.6578947368421,
+    "basis": "mean distinct legal wrong moves per pilot position (4.33) x 8 prompts; ignores cache hits across steps and moves the screen never sampled",
+    "grpo_steps": 2000
+  },
+  "candidates": {
+    "10000": {
+      "n": 200,
+      "engines": 12,
+      "mean_s": 0.04860457809500275,
+      "p50_s": 0.049270294999985254,
+      "p95_s": 0.061713416999964466,
+      "max_s": 0.12816533900002014,
+      "wall_s": 0.8285205710000128,
+      "throughput_per_s": 241.39412707472405,
+      "projected_step_s": 0.14357389368513376,
+      "projected_grpo_h": 0.07976327426951875
+    },
+    "50000": {
+      "n": 200,
+      "engines": 12,
+      "mean_s": 0.16012596147499977,
+      "p50_s": 0.16113174899999194,
+      "p95_s": 0.2514130079999859,
+      "max_s": 0.3101266790000068,
+      "wall_s": 2.745016093000004,
+      "throughput_per_s": 72.85931784152922,
+      "projected_step_s": 0.4756823940106585,
+      "projected_grpo_h": 0.26426799667258805
+    },
+    "100000": {
+      "n": 200,
+      "engines": 12,
+      "mean_s": 0.2711004219800023,
+      "p50_s": 0.29177221599996983,
+      "p95_s": 0.36168128900004604,
+      "max_s": 0.4246580150000341,
+      "wall_s": 4.614737768999987,
+      "throughput_per_s": 43.33940735344101,
+      "projected_step_s": 0.7996854791806556,
+      "projected_grpo_h": 0.44426971065591975
+    },
+    "250000": {
+      "n": 200,
+      "engines": 12,
+      "mean_s": 0.6541414119999991,
+      "p50_s": 0.7038410889999795,
+      "p95_s": 0.9273765309999931,
+      "max_s": 1.1197636019999777,
+      "wall_s": 11.06644487699998,
+      "throughput_per_s": 18.072651354878325,
+      "projected_step_s": 1.9176984082906545,
+      "projected_grpo_h": 1.0653880046059192
+    }
+  }
+}

@@ -1,0 +1,59 @@
+# GRPO config (docs/PLAN.md → GRPO). Currently drives the 20-step timing test (PLAN pilot step 4).
+# Timing (Colab L4): notebooks/colab_grpo_timing.ipynb →
+#   python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>
+# Local CPU smoke: python -m src.train_grpo --config configs/grpo.yaml --backend hf-cpu --offline \
+#   --model trl-internal-testing/tiny-Qwen2ForCausalLM-2.5 --reward dense --nodes 2000 --max-steps 2 \
+#   --limit 64 --seed 1 --out /tmp/grpo_smoke
+
+model:
+  hub_repo: tiny-gambits-sft-150k-lr2e-4-merged-bf16  # {HF_TOKEN owner}/<this>: the merged final SFT model
+  max_seq_length: 256
+  load_in_4bit: true          # QLoRA (Unsloth), as for SFT
+
+lora:                         # identical to configs/sft.yaml (PLAN, frozen); a fresh adapter on the merged model
+  r: 16
+  alpha: 32
+  dropout: 0.0
+  bias: none
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+data:
+  pool: results/grpo_pool/screen-12k/pool.jsonl
+  pool_ids: data/splits/grpo_pool.txt
+  solution_wp: results/stockfish/pool-solution-wp-2m/solution_wp.jsonl   # pre-computed wp(solution), 2M nodes
+
+sampling_from: configs/grpo_pool.yaml   # its `sampling:` block = the frozen GRPO sampling params (single source)
+rewards_config: configs/rewards.yaml    # Stockfish profiles + reward values
+
+grpo:
+  steps: 2000                 # PLAN (final value confirmed by the 500-step pilot)
+  prompts_per_step: 8         # PLAN
+  num_generations: 16         # PLAN: completions per prompt
+  max_prompt_length: 256      # prompts are ~110 tokens; the script fails if any is longer
+  beta: 0.0                   # KL coefficient: 0, no reference model (decided 2026-12-12)
+  # --- placeholders for the timing test only (decided later, PLAN pilot step 5) ---
+  num_iterations: 1           # mu: one optimizer step per generation batch (on-policy)
+  loss_type: null             # null -> TRL's default (recorded in run_info.json)
+
+train:                        # optimizer: placeholders for the timing test (LR is a PLAN open item)
+  lr: 1.0e-5
+  lr_scheduler: constant
+  warmup_ratio: 0.0
+  optim: adamw_8bit           # hf-cpu backend falls back to adamw_torch
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  adam_beta1: 0.9
+  adam_beta2: 0.999
+  adam_epsilon: 1.0e-8
+  # Throughput knobs (not experimental values): 32 x 4 = 128 completions = 8 prompts x 16 per step.
+  per_device_batch_size: 32
+  grad_accum: 4
+
+vllm:
+  gpu_memory_utilization: 0.4 # share of the L4 for the colocated vLLM engine (weights + KV cache)
+
+reward:
+  engines: null               # parallel Stockfish engines for the dense reward; null -> os.cpu_count()
+
+timing:
+  skip_first: 2               # steps excluded from the timing summary (vLLM / CUDA warm-up)

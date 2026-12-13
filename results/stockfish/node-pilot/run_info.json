@@ -1,0 +1,43 @@
+{
+  "started_utc": "2026-12-13T03:02:07.284694+00:00",
+  "finished_utc": "2026-12-13T03:27:50.496896+00:00",
+  "settings": {
+    "base": {
+      "version": "19",
+      "path": null,
+      "threads": 1
+    },
+    "reference": {
+      "nodes": 10000000,
+      "hash_mb": 256
+    },
+    "candidates": [
+      10000,
+      50000,
+      100000,
+      250000
+    ],
+    "candidate_hash_mb": 16,
+    "input_sha256": "2968ebe9184251e42d2a7aa1c8d99d958e014ade796597df347b85ec14e53827"
+  },
+  "engine": {
+    "engine": "Stockfish 19",
+    "binary": "/Users/thomasguo/.cache/tiny-gambits/stockfish/stockfish/stockfish-macos-universal",
+    "binary_sha256": "8eed61129d1493c5d1f2fd9323f0c54c47ac49319911fbde18c6b9c87e8b13c5",
+    "nodes": 10000000,
+    "threads": 1,
+    "hash_mb": 256,
+    "wdl": "engine UCI_ShowWDL, expectation W + D/2, side to move",
+    "search": "root_moves=[move] from the pre-move position, ucinewgame before each search"
+  },
+  "bench_signature": "2497913",
+  "n_searches": 6889,
+  "n_searched_this_session": 6855,
+  "wall_s_this_session": 1543.0,
+  "workers": 8,
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "cpu": "Apple M5",
+  "python": "3.12.1",
+  "python_chess": "1.11.2",
+  "git_commit": "7b6f63c643fbdfbde274c7e2bacf2157666e645c"
+}

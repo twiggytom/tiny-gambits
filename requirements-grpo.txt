@@ -1,0 +1,13 @@
+# GRPO environment (Colab L4), installed on top of the Colab image by notebooks/colab_grpo_timing.ipynb.
+# Candidate pins (2026-12-12): unsloth / unsloth_zoo / trl / peft / bitsandbytes = the versions that trained
+# the SFT models (requirements-train.txt); vllm = the eval env's (requirements-gpu.txt). torch, transformers,
+# datasets and huggingface_hub are left to the resolver; the timing run saves the full pip freeze, and these
+# pins get frozen from it (same as requirements-gpu.txt came from the Step 0 freeze).
+unsloth==2026.11.12
+unsloth_zoo==2026.11.12
+vllm==0.34.0
+trl==1.15.0
+peft==0.21.2
+bitsandbytes==0.50.2
+chess==1.11.2
+PyYAML==6.0.4

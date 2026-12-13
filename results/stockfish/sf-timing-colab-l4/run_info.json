@@ -1,0 +1,11 @@
+{
+  "finished_utc": "2026-12-13T03:17:57.484512+00:00",
+  "seed": 0,
+  "bench_signature": "2497913",
+  "expected_bench_signature": "2497913",
+  "binary": "/root/.cache/tiny-gambits/stockfish/stockfish/stockfish-linux-x86-64-universal",
+  "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "python_chess": "1.11.2",
+  "git_commit": "7b6f63c643fbdfbde274c7e2bacf2157666e645c"
+}

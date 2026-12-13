@@ -1,0 +1,10 @@
+{
+  "positions": 304,
+  "engine_wrong_moves": 1317,
+  "draw_moves": 0,
+  "true_buckets": {
+    "keeps": 5,
+    "middle": 132,
+    "loses": 1180
+  }
+}

@@ -134,7 +134,7 @@ def test_engine_settings_profiles():
     sf = load_config("configs/rewards.yaml")["stockfish"]
     s = engine_settings(sf, "solution")
     assert s == {"version": "19", "path": None, "threads": 1, "hash_mb": 256, "nodes": 2_000_000}
-    assert engine_settings(sf, "live")["hash_mb"] == 16 and engine_settings(sf, "live")["nodes"] is None
+    assert engine_settings(sf, "live")["hash_mb"] == 16 and engine_settings(sf, "live")["nodes"] == 250_000
     assert engine_settings(sf, "pilot", nodes=5000, hash_mb=16) == dict(s, nodes=5000, hash_mb=16)
     with pytest.raises(ValueError):
         engine_settings(sf, "nope")
