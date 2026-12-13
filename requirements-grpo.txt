@@ -1,13 +1,22 @@
 # GRPO environment (Colab L4), installed on top of the Colab image by notebooks/colab_grpo_timing.ipynb.
-# Candidate pins (2026-12-12): unsloth / unsloth_zoo / trl / peft / bitsandbytes = the versions that trained
-# the SFT models (requirements-train.txt); vllm = the eval env's (requirements-gpu.txt). torch, transformers,
-# datasets and huggingface_hub are left to the resolver; the timing run saves the full pip freeze, and these
-# pins get frozen from it (same as requirements-gpu.txt came from the Step 0 freeze).
+# = the SFT trainer stack (requirements-train.txt: unsloth 2026.11.12, trl 1.15.0, transformers 5.17.0, peft,
+# bitsandbytes, accelerate, datasets 4.8.5, huggingface_hub 1.33.0, xformers, torch 2.14.0) + vllm 0.33.0.
+# vllm is 0.33.0, not the eval env's 0.34.0 (changed 2026-12-12): vllm 0.34.0 needs huggingface-hub>=2, while every
+# datasets 4.x needs huggingface-hub<2 and every unsloth release up to 2026.12.6 caps datasets<5 (trl 1.15 needs
+# datasets>=4.7), so 0.34.0 can't be installed next to unsloth at all. This full set resolves for linux x86-64 on
+# Python 3.11-3.13 (checked with `uv pip compile --python-platform x86_64-manylinux_2_28`). Reported evals still use
+# the Kaggle eval env (requirements-gpu.txt, vllm 0.34.0); vllm here only samples GRPO completions.
 unsloth==2026.11.12
 unsloth_zoo==2026.11.12
-vllm==0.34.0
+vllm==0.33.0
 trl==1.15.0
 peft==0.21.2
 bitsandbytes==0.50.2
+transformers==5.17.0
+accelerate==1.15.0
+datasets==4.8.5
+huggingface_hub==1.33.0
+xformers==0.0.36
+torch==2.14.0
 chess==1.11.2
 PyYAML==6.0.4

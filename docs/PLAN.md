@@ -43,7 +43,7 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 | Checkpoints | Every 250 steps |
 | Seeds | 2 per condition (seeds `1` and `2`) |
 | Compute | Colab Pro, NVIDIA L4 (24 GB), bf16 |
-| Trainer | TRL `GRPOTrainer` + Unsloth QLoRA (4-bit base, a fresh LoRA with the SFT settings on the merged SFT model); **completions sampled with vLLM colocated** in the same process (Unsloth `fast_inference`) (decided 2026-12-12). Code: `src/train_grpo.py`, config `configs/grpo.yaml`, env `requirements-grpo.txt` |
+| Trainer | TRL `GRPOTrainer` + Unsloth QLoRA (4-bit base, a fresh LoRA with the SFT settings on the merged SFT model); **completions sampled with vLLM colocated** in the same process (Unsloth `fast_inference`) (decided 2026-12-12). Code: `src/train_grpo.py`, config `configs/grpo.yaml`, env `requirements-grpo.txt` (= the SFT trainer stack + vllm 0.33.0; 0.34.0 can't be installed next to unsloth, see WRITEUP §6g.5) |
 | KL penalty | **beta = 0** (no reference model) (decided 2026-12-12) |
 | Batch | 128 completions per optimizer step (8 prompts × 16); micro-batch 32 × grad-accum 4 (throughput knob only) |
 | Still open | LR, loss variant, updates per generation batch (μ): the 20-step timing test uses placeholders LR 1e-5 (constant), TRL's default loss (`dapo` in TRL 1.15), μ = 1; decided in pilot step 5 |

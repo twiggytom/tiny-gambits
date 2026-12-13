@@ -97,7 +97,7 @@ src/
 configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 + profiles solution (2M nodes, 256 MB) / pilot (256 MB) / live (250k nodes, 16 MB; frozen) + reward values, grpo.yaml = GRPO (beta 0, 8×16 per step, placeholders LR 1e-5 / μ 1 / TRL default loss; sampling read from grpo_pool.yaml))
 requirements-gpu.txt  # pinned GPU eval env (Kaggle), from the Step 0 pip freeze
 requirements-train.txt # GPU training env (unsloth, wandb), installed in a venv on top of the eval env
-requirements-grpo.txt # GRPO env on Colab (unsloth + trl + vllm 0.34.0 candidate pins; torch/transformers frozen after the timing run)
+requirements-grpo.txt # GRPO env on Colab, fully pinned: SFT trainer stack + vllm 0.33.0 (0.34.0 needs huggingface-hub>=2, impossible next to unsloth's datasets<5 cap). Check pin changes with `uv pip compile --python-platform x86_64-manylinux_2_28` (pip --platform evaluates markers against the Mac)
 notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw; colab_sf_timing.ipynb = Stockfish timing on a Colab L4 runtime; colab_grpo_timing.ipynb = 20 GRPO steps on the L4, dense reward, step time split into reward / rest, zip to Drive, disconnect)
 data/splits/          # saved PuzzleId lists per split
 tests/
