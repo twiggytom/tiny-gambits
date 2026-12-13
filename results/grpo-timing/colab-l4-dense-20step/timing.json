@@ -1,0 +1,406 @@
+{
+  "n_steps_timed": 18,
+  "skipped_first": 2,
+  "step_s_mean": 6.635076790111112,
+  "step_s_median": 6.245807303499987,
+  "step_s_max": 14.163118237999925,
+  "reward_s_mean": 2.2097747302222186,
+  "non_reward_s_mean": 4.425302059888894,
+  "searches_per_step_mean": 37.888888888888886,
+  "projection": {
+    "steps": 2000,
+    "dense_h": 3.686153772283951,
+    "binary_h_estimate": 2.458501144382719,
+    "basis": "mean of the timed steps; binary = step time minus reward time (binary scoring is ~ms)"
+  },
+  "reward": "dense",
+  "steps": [
+    {
+      "step": 1,
+      "seconds": 70.99286194800004,
+      "reward_seconds": 1.3902707949999922,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 27
+    },
+    {
+      "step": 2,
+      "seconds": 6.198144537999951,
+      "reward_seconds": 2.1632261510000035,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 32
+    },
+    {
+      "step": 3,
+      "seconds": 5.803173084000036,
+      "reward_seconds": 1.900836355000024,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 32
+    },
+    {
+      "step": 4,
+      "seconds": 8.46458076500005,
+      "reward_seconds": 2.1721800600000734,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 37
+    },
+    {
+      "step": 5,
+      "seconds": 14.163118237999925,
+      "reward_seconds": 2.622891209000045,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 44
+    },
+    {
+      "step": 6,
+      "seconds": 6.738107592000006,
+      "reward_seconds": 2.8668590449999556,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 46
+    },
+    {
+      "step": 7,
+      "seconds": 6.854951483000036,
+      "reward_seconds": 2.944322414999988,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 43
+    },
+    {
+      "step": 8,
+      "seconds": 5.212551701999928,
+      "reward_seconds": 1.4675828729999694,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 28
+    },
+    {
+      "step": 9,
+      "seconds": 5.648570280000058,
+      "reward_seconds": 1.7754712879999488,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 37
+    },
+    {
+      "step": 10,
+      "seconds": 6.764591863999954,
+      "reward_seconds": 2.816701064999961,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 49
+    },
+    {
+      "step": 11,
+      "seconds": 6.4011392230000865,
+      "reward_seconds": 2.6220522860000983,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 42
+    },
+    {
+      "step": 12,
+      "seconds": 6.258836040999995,
+      "reward_seconds": 2.459750639000049,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 38
+    },
+    {
+      "step": 13,
+      "seconds": 5.193034546999911,
+      "reward_seconds": 1.3708908269999256,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 33
+    },
+    {
+      "step": 14,
+      "seconds": 5.9924760460000925,
+      "reward_seconds": 2.111453603999962,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 37
+    },
+    {
+      "step": 15,
+      "seconds": 6.262429558999997,
+      "reward_seconds": 2.481367361999901,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 41
+    },
+    {
+      "step": 16,
+      "seconds": 5.077658994999979,
+      "reward_seconds": 1.2623990619999859,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 26
+    },
+    {
+      "step": 17,
+      "seconds": 6.088287414999968,
+      "reward_seconds": 2.292469340000025,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 38
+    },
+    {
+      "step": 18,
+      "seconds": 5.526632817000063,
+      "reward_seconds": 1.6429414879999058,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 28
+    },
+    {
+      "step": 19,
+      "seconds": 6.74846400499996,
+      "reward_seconds": 2.739659667000069,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 41
+    },
+    {
+      "step": 20,
+      "seconds": 6.232778565999979,
+      "reward_seconds": 2.2261165590000473,
+      "reward_calls": 1,
+      "completions": 128,
+      "searches": 42
+    }
+  ],
+  "reward_calls": [
+    {
+      "seconds": 1.3902707949999922,
+      "n_completions": 128,
+      "n_searches": 27,
+      "cases": {
+        "solution": 47,
+        "engine": 53,
+        "illegal": 28
+      },
+      "mean_reward": -0.21864843750000001
+    },
+    {
+      "seconds": 2.1632261510000035,
+      "n_completions": 128,
+      "n_searches": 32,
+      "cases": {
+        "solution": 28,
+        "engine": 72,
+        "illegal": 28
+      },
+      "mean_reward": -0.46359375
+    },
+    {
+      "seconds": 1.900836355000024,
+      "n_completions": 128,
+      "n_searches": 32,
+      "cases": {
+        "illegal": 39,
+        "solution": 39,
+        "engine": 50
+      },
+      "mean_reward": -0.335609375
+    },
+    {
+      "seconds": 2.1721800600000734,
+      "n_completions": 128,
+      "n_searches": 37,
+      "cases": {
+        "engine": 72,
+        "illegal": 20,
+        "solution": 36
+      },
+      "mean_reward": -0.34607031250000003
+    },
+    {
+      "seconds": 2.622891209000045,
+      "n_completions": 128,
+      "n_searches": 44,
+      "cases": {
+        "engine": 80,
+        "illegal": 25,
+        "solution": 18,
+        "checkmate": 5
+      },
+      "mean_reward": -0.504984375
+    },
+    {
+      "seconds": 2.8668590449999556,
+      "n_completions": 128,
+      "n_searches": 46,
+      "cases": {
+        "solution": 31,
+        "engine": 87,
+        "illegal": 10
+      },
+      "mean_reward": -0.4683046875
+    },
+    {
+      "seconds": 2.944322414999988,
+      "n_completions": 128,
+      "n_searches": 43,
+      "cases": {
+        "illegal": 29,
+        "solution": 30,
+        "engine": 69
+      },
+      "mean_reward": -0.493734375
+    },
+    {
+      "seconds": 1.4675828729999694,
+      "n_completions": 128,
+      "n_searches": 28,
+      "cases": {
+        "engine": 52,
+        "solution": 34,
+        "illegal": 42
+      },
+      "mean_reward": -0.4296875
+    },
+    {
+      "seconds": 1.7754712879999488,
+      "n_completions": 128,
+      "n_searches": 37,
+      "cases": {
+        "engine": 63,
+        "solution": 49,
+        "illegal": 16
+      },
+      "mean_reward": -0.1842421875
+    },
+    {
+      "seconds": 2.816701064999961,
+      "n_completions": 128,
+      "n_searches": 49,
+      "cases": {
+        "illegal": 18,
+        "engine": 84,
+        "solution": 26
+      },
+      "mean_reward": -0.5619609375
+    },
+    {
+      "seconds": 2.6220522860000983,
+      "n_completions": 128,
+      "n_searches": 42,
+      "cases": {
+        "illegal": 39,
+        "solution": 18,
+        "engine": 69,
+        "checkmate": 2
+      },
+      "mean_reward": -0.680046875
+    },
+    {
+      "seconds": 2.459750639000049,
+      "n_completions": 128,
+      "n_searches": 38,
+      "cases": {
+        "illegal": 20,
+        "engine": 78,
+        "solution": 30
+      },
+      "mean_reward": -0.3971484375
+    },
+    {
+      "seconds": 1.3708908269999256,
+      "n_completions": 128,
+      "n_searches": 33,
+      "cases": {
+        "engine": 74,
+        "solution": 36,
+        "illegal": 18
+      },
+      "mean_reward": -0.132328125
+    },
+    {
+      "seconds": 2.111453603999962,
+      "n_completions": 128,
+      "n_searches": 37,
+      "cases": {
+        "solution": 52,
+        "engine": 67,
+        "illegal": 9
+      },
+      "mean_reward": -0.1780390625
+    },
+    {
+      "seconds": 2.481367361999901,
+      "n_completions": 128,
+      "n_searches": 41,
+      "cases": {
+        "engine": 71,
+        "illegal": 29,
+        "solution": 28
+      },
+      "mean_reward": -0.4728515625
+    },
+    {
+      "seconds": 1.2623990619999859,
+      "n_completions": 128,
+      "n_searches": 26,
+      "cases": {
+        "engine": 59,
+        "illegal": 17,
+        "solution": 52
+      },
+      "mean_reward": -0.16415625
+    },
+    {
+      "seconds": 2.292469340000025,
+      "n_completions": 128,
+      "n_searches": 38,
+      "cases": {
+        "solution": 24,
+        "illegal": 34,
+        "engine": 70
+      },
+      "mean_reward": -0.5641171875
+    },
+    {
+      "seconds": 1.6429414879999058,
+      "n_completions": 128,
+      "n_searches": 28,
+      "cases": {
+        "solution": 32,
+        "illegal": 49,
+        "engine": 47
+      },
+      "mean_reward": -0.3524765625
+    },
+    {
+      "seconds": 2.739659667000069,
+      "n_completions": 128,
+      "n_searches": 41,
+      "cases": {
+        "engine": 84,
+        "solution": 19,
+        "illegal": 25
+      },
+      "mean_reward": -0.6588671875
+    },
+    {
+      "seconds": 2.2261165590000473,
+      "n_completions": 128,
+      "n_searches": 42,
+      "cases": {
+        "engine": 81,
+        "solution": 25,
+        "illegal": 22
+      },
+      "mean_reward": -0.4302265625
+    }
+  ],
+  "model_load_s": 145.16075086593628,
+  "train_s": 197.14435958862305,
+  "script_s": 377.8660328388214
+}

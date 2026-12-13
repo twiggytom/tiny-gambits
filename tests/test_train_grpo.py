@@ -115,6 +115,14 @@ def test_binary_reward_matches_frozen_function():
     assert f.__name__ == "binary_reward" and f.calls[0]["n_searches"] == 0
 
 
+def test_binary01_reward_scores_illegal_zero():
+    f = GrpoReward("binary01", RCFG)
+    comps = ["d1d8", "d1d7", "zz", "d1h8", " d1d8\n"]
+    got = f(None, comps, fen=[FEN] * 5, solution=["d1d8"] * 5, wp_solution=[1.0] * 5)
+    assert got == [1.0, 0.0, 0.0, 0.0, 1.0] and f.__name__ == "binary01_reward"
+    assert f.calls[0]["cases"] == {"solution": 2, "incorrect": 1, "illegal": 2}
+
+
 def test_dense_reward_two_pass_matches_frozen_function_and_dedups():
     wp = {(FEN, "d1d7"): 0.0, (FEN, "h2h3"): 0.7, (STALE, "g1g2"): 0.9}
     eng = FakeEngines(wp)

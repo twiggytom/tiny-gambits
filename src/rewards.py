@@ -4,6 +4,9 @@
 Binary (discrete, sparse):
     illegal / unparseable -> -1;  solution move or any checkmating move -> 1;  any other legal move -> 0.
 
+Binary 0/1 (discrete, sparse, no format penalty; added 2026-12-13): identical to Binary except
+    illegal / unparseable -> 0 (``binary01_illegal``), so every output that isn't correct scores 0.
+
 Stockfish (continuous, dense), checked in this order:
     1. illegal / unparseable                -> -1
     2. the solution move                    -> 1    (no search)
@@ -64,6 +67,17 @@ def binary_reward(
         return float(cfg["binary_correct"]), d
     d["case"] = "incorrect"
     return float(cfg["binary_incorrect"]), d
+
+
+def binary01_reward(
+    text: str, board: chess.Board, solution_move: chess.Move, cfg: dict
+) -> tuple[float, dict]:
+    """``binary_reward`` with illegal / unparseable outputs scored ``binary01_illegal`` (0) instead of
+    ``illegal_penalty``; every other case is ``binary_reward`` unchanged."""
+    r, d = binary_reward(text, board, solution_move, cfg)
+    if d["case"] == "illegal":
+        r = float(cfg["binary01_illegal"])
+    return r, d
 
 
 def stockfish_reward(

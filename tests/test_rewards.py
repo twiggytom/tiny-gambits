@@ -3,9 +3,9 @@ import pytest
 
 from src.chess_utils import player_positions
 from src.data import load_config
-from src.rewards import binary_reward, dense_reward_from_wp, game_end_after, stockfish_reward
+from src.rewards import binary01_reward, binary_reward, dense_reward_from_wp, game_end_after, stockfish_reward
 
-CFG = {"illegal_penalty": -1.0, "binary_correct": 1.0, "binary_incorrect": 0.0, "draw": 0.0}
+CFG = {"illegal_penalty": -1.0, "binary01_illegal": 0.0, "binary_correct": 1.0, "binary_incorrect": 0.0, "draw": 0.0}
 M = chess.Move.from_uci
 
 # White to move: Ra8# (solution) and Rb8# (alternative mate); Kf1 / h3 are quiet.
@@ -91,6 +91,27 @@ def test_binary_other_legal_move_is_zero():
 
 def test_binary_stalemate_is_zero():
     assert binary("g1g6", STALEMATE, M("g1g7"))[0] == 0.0
+
+
+# ---------- binary 0/1 (no format penalty) ----------
+
+@pytest.mark.parametrize("text", ["", "Ra8#", "hello", "a1", "a1a9", "a1b2", "a1h8", "e4e4", "g1g3"])
+def test_binary01_illegal_and_unparseable_score_zero(text):
+    r, d = binary01_reward(text, chess.Board(TWO_MATES), SOLUTION, CFG)
+    assert r == 0.0 and d["case"] == "illegal"
+    assert d == binary(text)[1]  # same details as the binary reward, only the value differs
+
+
+@pytest.mark.parametrize("text,fen,sol", [("a1a8", TWO_MATES, SOLUTION), ("b1b8", TWO_MATES, SOLUTION),
+                                          ("g1f1", TWO_MATES, SOLUTION), ("h2h3", TWO_MATES, SOLUTION),
+                                          ("g1g6", STALEMATE, M("g1g7")), ("g1g7", STALEMATE, M("g1g7"))])
+def test_binary01_equals_binary_on_legal_moves(text, fen, sol):
+    assert binary01_reward(text, chess.Board(fen), sol, CFG) == binary_reward(text, chess.Board(fen), sol, CFG)
+
+
+def test_binary01_values_come_from_config():
+    cfg = dict(CFG, binary01_illegal=0.25)
+    assert binary01_reward("zz", chess.Board(TWO_MATES), SOLUTION, cfg)[0] == 0.25
 
 
 # ---------- stockfish (dense): no-engine cases ----------

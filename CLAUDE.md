@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Research project comparing post-training methods (SFT vs. SFT + GRPO with Stockfish reward vs. SFT + GRPO with binary reward) for solving Lichess chess puzzles with `Qwen2.5-3B-Instruct`.
+Research project comparing post-training methods (SFT vs. SFT + GRPO with Stockfish reward vs. SFT + GRPO with binary reward (−1/0/1) vs. SFT + GRPO with binary 0/1 reward (illegal = 0)) for solving Lichess chess puzzles with `Qwen2.5-3B-Instruct`.
 
 ## How we work: component by component
 
@@ -83,7 +83,7 @@ src/
   solution_wp.py      # pre-compute wp(solution) for the 16k GRPO pool at 2M nodes (resumable, multiprocess); --verify (run on Colab before GRPO)
   node_pilot.py       # node-limit pilot, local: --build-input (304 positions) / --run (10M ref + candidates, resumable) / --analyze
   sf_timing.py        # Colab L4 timing: bench check vs. Mac + 200 searches per candidate, one engine per vCPU
-  rewards.py          # binary_reward (1 solution/any mate, 0 other, -1 illegal) and stockfish_reward (-1 illegal, 1 solution/mate, 0 game-ending draw, else 1 + 2·min(0, Δwp)); no engine call for terminal moves
+  rewards.py          # binary_reward (1 solution/any mate, 0 other, -1 illegal), binary01_reward (same, illegal = 0) and stockfish_reward (-1 illegal, 1 solution/mate, 0 game-ending draw, else 1 + 2·min(0, Δwp)); no engine call for terminal moves
   train_sft.py        # SFT (Unsloth QLoRA on GPU / peft on CPU), completion-only loss, Hub checkpoints, merge
   project_compute.py  # project Kaggle GPU-h for the other SFT splits from one measured run
   merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining; --push uploads {run}-merged-{bf16|fp16}

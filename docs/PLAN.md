@@ -58,7 +58,8 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 |---|---|
 | Stockfish (dense, continuous) | Checked in order (frozen 2026-12-12): illegal/unparseable → -1; the solution move → 1; **any checkmating move → 1**; a move that **ends the game in a draw** (stalemate, insufficient material, 75-move rule) → **0**; none of these use the engine. Otherwise `r = 1 + 2 · min(0, wp(model move) − wp(solution move))` in [-1, 1], `wp` = engine win probability for the model's side (see Stockfish), reference = the **puzzle solution move** (a move at least as good scores 1). Repetition draws can't be detected (positions are bare FENs) |
 | Binary (sparse, discrete) | 1 if the move is the solution move **or any checkmating move**, 0 for any other legal move, -1 if illegal/unparseable (frozen 2026-12-12) |
-| Illegal / unparseable | **-1** under both rewards (frozen 2026-12-12). Code: `src/rewards.py` (`binary_reward`, `stockfish_reward`); values in `configs/rewards.yaml` `reward:` |
+| Binary 0/1 (sparse, discrete, no format penalty) | Identical to Binary except **illegal/unparseable → 0** (added 2026-12-13), so every output that isn't correct scores 0. Code: `binary01_reward` (reuses `binary_reward`, overrides only the illegal case); value `reward.binary01_illegal` |
+| Illegal / unparseable | **-1** under the Binary and Stockfish rewards (frozen 2026-12-12), **0** under Binary 0/1. Code: `src/rewards.py` (`binary_reward`, `stockfish_reward`); values in `configs/rewards.yaml` `reward:` |
 
 ### Stockfish
 
@@ -85,7 +86,7 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 
 **Hardware rules:**
 
-- **GRPO always runs on the L4.** It fits 3B QLoRA GRPO with 16-token outputs comfortably, supports bf16, and costs far fewer compute units per hour than an A100. All 4 GRPO runs use the same GPU type.
+- **GRPO always runs on the L4.** It fits 3B QLoRA GRPO with 16-token outputs comfortably, supports bf16, and costs far fewer compute units per hour than an A100. All 6 GRPO runs use the same GPU type.
 - **A100 is a fallback only** (if the L4 is unavailable for an extended period). If used, record it for that run.
 - **SFT uses one T4.** Unsloth trains on a single GPU; the second T4 is free for running filtering or eval jobs in parallel.
 - **T4 has no bf16** → SFT and Kaggle inference use fp16. GRPO on the L4 uses bf16.
@@ -141,13 +142,16 @@ All splits are disjoint. Save the list of PuzzleIds for each split to disk.
 
 ## Independent Variable
 
-**Post-training technique** (1 SFT run + 4 GRPO runs → 5 evaluated models):
+**Post-training technique** (1 SFT run + 6 GRPO runs → 7 evaluated models; condition 4 added 2026-12-13):
 
 | # | Condition | Runs |
 |---|---|---|
 | 1 | Base + SFT | 1 |
 | 2 | Base + SFT + GRPO, Stockfish reward (dense) | 2 seeds |
 | 3 | Base + SFT + GRPO, binary reward (sparse) | 2 seeds |
+| 4 | Base + SFT + GRPO, binary 0/1 reward (sparse, illegal = 0) | 2 seeds |
+
+Conditions 3 vs. 4 differ only in the reward for illegal/unparseable outputs (−1 vs. 0), so their comparison isolates the effect of the format penalty. Compute (WRITEUP §6g.6): ≈ 2.5 L4-h per binary-type run, ≈ 3.7 h per dense run, ≈ 95 CU for all 6 runs + the 500-step pilot at an assumed 4.8 CU/h.
 
 The base instruct model (zero-shot) is not evaluated.
 
@@ -192,6 +196,7 @@ Write these down **before** running the main experiment. Draft:
 - H1: SFT + GRPO outperforms SFT alone.
 - H2: Stockfish (dense) reward outperforms binary (sparse) reward, with the largest gap at higher rating bands.
 - H3: Dense reward produces faster-rising learning curves than sparse reward.
+- H4 (condition 4 vs. 3): **to be written by the user before the main runs** (open item).
 
 ---
 
@@ -201,7 +206,7 @@ Write these down **before** running the main experiment. Draft:
 1. SFT learning-rate sweep at **3B** on `sft_5k`: LR ∈ {1e-4, 2e-4, 5e-4}, picked by dev first-move accuracy (full-solution accuracy as tiebreak)
 2. SFT data-scaling curve at **3B**: 5k / 15k / 50k / 150k at the chosen LR, evaluated on dev. The **150k** run **is** the final SFT model (condition 1); no separate main SFT run. (Changed 2026-11-26 from 50k: 50k reached only 16.2% dev first-move / 5.6% full-solution with the curve still rising, and a weak SFT model risks an under-filled, easy-skewed GRPO pool)
 3. SFT sanity checks on dev
-4. 20-step GRPO timing test at 3B on the L4 (check compute units used per hour in Colab's resource monitor). Built 2026-12-12: `notebooks/colab_grpo_timing.ipynb` runs `src.train_grpo` for 20 steps with the **dense reward** (250k nodes, Stockfish on one engine per vCPU), logging wall time per step split into reward time and the rest; the binary-reward step is estimated as step time minus reward time. It also runs the pre-session Stockfish check (`solution_wp --verify`)
+4. 20-step GRPO timing test at 3B on the L4 (check compute units used per hour in Colab's resource monitor). Built 2026-12-12: `notebooks/colab_grpo_timing.ipynb` runs `src.train_grpo` for 20 steps with the **dense reward** (250k nodes, Stockfish on one engine per vCPU), logging wall time per step split into reward time and the rest; the binary-reward step is estimated as step time minus reward time. It also runs the pre-session Stockfish check (`solution_wp --verify`). **Done 2026-12-13:** 6.64 s per dense step (2.21 s Stockfish) on the L4, so ≈ 3.7 h per dense and ≈ 2.5 h per binary 2,000-step run (WRITEUP §6g.6)
 5. 500-step GRPO run → set final step count
 6. Set the open items below, then freeze them in this file
 
@@ -209,6 +214,7 @@ Write these down **before** running the main experiment. Draft:
 
 - [x] SFT learning rate: **2e-4** (frozen 2026-11-25). The sft_5k sweep (1e-4 / 2e-4 / 5e-4) could not separate the LRs on dev: first-move 0.2% / 0.6% / 0.8%, all below the random-legal baseline, McNemar p ≥ 0.375 for every pair, full-solution 0 for all. The first-move rule was therefore uninformative; 2e-4 was chosen for the lowest training loss (1.31 vs 1.36 / 1.37, mean of the last 10 logged) and the most varied outputs (49 distinct first moves vs 10 / 25). Set in `configs/sft.yaml` `lr`
 - [ ] GRPO learning rate
+- [ ] H4 hypothesis for condition 4 (binary 0/1 vs. binary −1/0/1)
 - [x] Stockfish node limit: **250,000 nodes** for the model's move, 16 MB hash (frozen 2026-12-12; solution wp pre-computed at 2M)
 - [x] Stockfish version: **19** (frozen 2026-12-12), Threads 1, Hash 16 MB, engine WDL
 - [x] Rating band boundaries: `<1000, 1000–1200, 1200–1400, 1400–1600, 1600–1800, 1800–2000, 2000–2200, ≥2200` (8 bands)

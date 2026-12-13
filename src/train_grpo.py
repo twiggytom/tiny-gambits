@@ -43,7 +43,7 @@ import chess
 
 from src.data import load_config
 from src.prompts import PROMPT_VERSION, build_messages
-from src.rewards import binary_reward, stockfish_reward
+from src.rewards import binary01_reward, binary_reward, stockfish_reward
 from src.solution_wp import _cpu_name, _git_commit, _read_jsonl, load_pool, position_id
 from src.stockfish import StockfishEvaluator, engine_settings
 
@@ -147,11 +147,11 @@ def completion_text(c) -> str:
 
 
 class GrpoReward:
-    """TRL reward function (``binary`` or ``dense``). Dataset columns fen / solution / wp_solution
+    """TRL reward function (``binary``, ``binary01`` or ``dense``). Dataset columns fen / solution / wp_solution
     arrive as keyword lists aligned with ``completions``. ``calls`` keeps per-call timing and cases."""
 
     def __init__(self, kind: str, reward_cfg: dict, engines=None):
-        if kind not in ("binary", "dense"):
+        if kind not in ("binary", "binary01", "dense"):
             raise ValueError(f"Unknown reward {kind!r}")
         if kind == "dense" and engines is None:
             raise ValueError("The dense reward needs an engine pool")
@@ -164,8 +164,9 @@ class GrpoReward:
         items = [(completion_text(c), chess.Board(f), chess.Move.from_uci(s), w)
                  for c, f, s, w in zip(completions, fen, solution, wp_solution, strict=True)]
         n_search = 0
-        if self.kind == "binary":
-            res = [binary_reward(t, b, s, self.cfg) for t, b, s, _ in items]
+        if self.kind in ("binary", "binary01"):
+            fn = binary_reward if self.kind == "binary" else binary01_reward
+            res = [fn(t, b, s, self.cfg) for t, b, s, _ in items]
         else:
             col = _Collect()
             for t, b, s, w in items:
@@ -428,7 +429,7 @@ def _jsonable(x):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="GRPO training (currently: the 20-step timing test).")
     ap.add_argument("--config", default="configs/grpo.yaml")
-    ap.add_argument("--reward", choices=["dense", "binary"], required=True)
+    ap.add_argument("--reward", choices=["dense", "binary", "binary01"], required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--max-steps", type=int, required=True)
     ap.add_argument("--out", required=True)

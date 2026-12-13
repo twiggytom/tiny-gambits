@@ -34,13 +34,15 @@ stockfish:
 
 # Rewards (frozen 2026-12-12; src/rewards.py, docs/PLAN.md → Rewards).
 # Binary:    illegal/unparseable -> illegal_penalty; solution or any mate -> binary_correct; else binary_incorrect.
+# Binary 0/1 (added 2026-12-13): as Binary, but illegal/unparseable -> binary01_illegal (0): no format penalty.
 # Stockfish: illegal/unparseable -> illegal_penalty; solution -> 1; any mate -> 1; a move that ends the game
 #            in a draw (stalemate, insufficient material, 75-move rule) -> draw; all without the engine.
 #            Otherwise r = 1 + 2 * min(0, wp(model move) - wp(solution move)) in [-1, 1], with
 #            wp(solution) pre-computed (stockfish.solution) and the model's move searched live (stockfish.live),
 #            wp = engine WDL expectation (W + D/2) for the model's side, restricted root search (searchmoves).
 reward:
-  illegal_penalty: -1.0  # same under both rewards
+  illegal_penalty: -1.0  # binary and Stockfish rewards
+  binary01_illegal: 0.0  # binary 0/1 reward: illegal/unparseable score like a wrong move
   binary_correct: 1.0
   binary_incorrect: 0.0
   draw: 0.0              # Stockfish reward for a game-ending drawing move
