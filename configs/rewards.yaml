@@ -5,15 +5,39 @@
 stockfish:
   version: "19"          # frozen 2026-12-12; the engine's `id name` must be exactly "Stockfish 19"
   path: null             # null -> the pinned release installed under ~/.cache/tiny-gambits/stockfish/
-  threads: 1             # frozen 2026-12-12 (deterministic node-limited search)
-  hash_mb: 16            # cleared before every search (ucinewgame), so results don't depend on order
-  nodes: null            # node limit per search: set from the node-limit pilot. null -> the evaluator refuses to start
+  threads: 1             # frozen 2026-12-12 (deterministic node-limited search), every profile
+  # Hash is cleared before every search (ucinewgame), so results depend only on (FEN, move, nodes, hash).
+  # Profiles (decided 2026-12-12): StockfishEvaluator gets version/path/threads + one profile's nodes/hash_mb.
+  solution:              # pre-computed wp(solution move) for the GRPO pool (src/solution_wp.py)
+    nodes: 2000000
+    hash_mb: 256
+    pool: results/grpo_pool/screen-12k/pool.jsonl
+    pool_ids: data/splits/grpo_pool.txt
+    out_dir: results/stockfish/pool-solution-wp-2m
+    verify_n: 50         # positions re-searched by --verify (and on Colab before GRPO)
+  pilot:                 # node-limit pilot (src/node_pilot.py local accuracy; src/sf_timing.py Colab L4 timing)
+    per_band: 38         # 38 x 8 bands = 304 positions, seeded, from pool positions with >= min_wrong wrong moves
+    min_wrong: 1
+    screen: results/grpo_pool/screen-12k/positions.jsonl   # wrong moves = distinct `wrong` screen samples
+    solution_wp: results/stockfish/pool-solution-wp-2m/solution_wp.jsonl
+    ids: data/splits/node_pilot_304.txt
+    out_dir: results/stockfish/node-pilot
+    reference:           # "true" reward: solution + every wrong move
+      nodes: 10000000
+      hash_mb: 256
+    candidates: [10000, 50000, 100000, 250000]
+    candidate_hash_mb: 16  # = live GRPO hash
+    timing_per_candidate: 200  # Colab L4 timing: searches per candidate, one engine per vCPU
+  live:                  # GRPO: only the model's move is searched
+    nodes: null          # set from the node-limit pilot. null -> the evaluator refuses to start
+    hash_mb: 16
 
 # Rewards (frozen 2026-12-12; src/rewards.py, docs/PLAN.md → Rewards).
 # Binary:    illegal/unparseable -> illegal_penalty; solution or any mate -> binary_correct; else binary_incorrect.
 # Stockfish: illegal/unparseable -> illegal_penalty; solution -> 1; any mate -> 1; a move that ends the game
 #            in a draw (stalemate, insufficient material, 75-move rule) -> draw; all without the engine.
-#            Otherwise r = 1 + 2 * min(0, wp(model move) - wp(solution move)) in [-1, 1],
+#            Otherwise r = 1 + 2 * min(0, wp(model move) - wp(solution move)) in [-1, 1], with
+#            wp(solution) pre-computed (stockfish.solution) and the model's move searched live (stockfish.live),
 #            wp = engine WDL expectation (W + D/2) for the model's side, restricted root search (searchmoves).
 reward:
   illegal_penalty: -1.0  # same under both rewards

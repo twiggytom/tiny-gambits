@@ -59,6 +59,8 @@ stockfish/
 stockfish*
 !src/stockfish.py
 !tests/test_stockfish.py
+!results/stockfish/
+!results/stockfish/**
 *.sqlite
 *.db
 

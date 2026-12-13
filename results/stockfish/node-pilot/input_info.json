@@ -1,0 +1,11 @@
+{
+  "seed": 0,
+  "per_band": 38,
+  "min_wrong": 1,
+  "n_positions": 304,
+  "n_engine_wrong_moves": 1317,
+  "screen": "results/grpo_pool/screen-12k/positions.jsonl",
+  "solution_wp": "results/stockfish/pool-solution-wp-2m/solution_wp.jsonl",
+  "git_commit": "03ac80bde2376654298727295fc497a704979c3e",
+  "created_utc": "2026-12-13T02:50:06.057216+00:00"
+}

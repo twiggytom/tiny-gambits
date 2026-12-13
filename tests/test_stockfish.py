@@ -7,7 +7,8 @@ import chess
 import pytest
 
 from src.rewards import stockfish_reward
-from src.stockfish import StockfishEvaluator, default_binary_path
+from src.data import load_config
+from src.stockfish import StockfishEvaluator, default_binary_path, engine_settings
 
 TEST_NODES = 20_000
 
@@ -103,12 +104,14 @@ RCFG = {"illegal_penalty": -1.0, "binary_correct": 1.0, "binary_incorrect": 0.0,
 
 def test_reward_end_to_end(ev):
     b = chess.Board(WIN_ROOK)
-    assert stockfish_reward("d1d8", b, M("d1d8"), ev, RCFG)[0] == 1.0
-    r, d = stockfish_reward("d1d7", b, M("d1d8"), ev, RCFG)  # Qd7?? hangs the queen
+    wp_sol = ev.win_prob(b, M("d1d8"))
+    assert wp_sol == 1.0
+    assert stockfish_reward("d1d8", b, M("d1d8"), ev, wp_sol, RCFG)[0] == 1.0
+    r, d = stockfish_reward("d1d7", b, M("d1d8"), ev, wp_sol, RCFG)  # Qd7?? hangs the queen
     assert d["case"] == "engine" and d["wp_solution"] == 1.0 and r < -0.5
-    r, d = stockfish_reward("h2h4", b, M("d1d8"), ev, RCFG)  # allows Rxd1+
+    r, d = stockfish_reward("h2h4", b, M("d1d8"), ev, wp_sol, RCFG)  # allows Rxd1+
     assert d["case"] == "engine" and r < -0.5
-    assert stockfish_reward("zzz", b, M("d1d8"), ev, RCFG)[0] == -1.0
+    assert stockfish_reward("zzz", b, M("d1d8"), ev, wp_sol, RCFG)[0] == -1.0
 
 
 def test_engine_handles_drawing_move_if_asked(ev):
@@ -116,3 +119,32 @@ def test_engine_handles_drawing_move_if_asked(ev):
     # itself is well-defined there: Qg6 stalemate scores a draw (0.5).
     b = chess.Board("7k/5K2/8/8/8/8/8/6Q1 w - - 0 1")
     assert ev.win_prob(b, M("g1g6")) == pytest.approx(0.5)
+
+
+def test_analyse_move_fields(ev):
+    a = ev.analyse_move(chess.Board(WHITE_MATE), M("a1a8"))
+    assert a["wp"] == 1.0 and (a["w"], a["d"], a["l"]) == (1000, 0, 0)
+    assert a["score_mate"] == 1 and a["score_cp"] is None and a["pv"][0] == "a1a8"
+    b = ev.analyse_move(chess.Board(WIN_ROOK), M("h2h3"))
+    assert b["w"] + b["d"] + b["l"] == 1000 and b["wp"] == pytest.approx((b["w"] + b["d"] / 2) / 1000)
+    assert b["depth"] > 0 and b["nodes"] >= TEST_NODES and len(b["pv"]) <= 5
+
+
+def test_engine_settings_profiles():
+    sf = load_config("configs/rewards.yaml")["stockfish"]
+    s = engine_settings(sf, "solution")
+    assert s == {"version": "19", "path": None, "threads": 1, "hash_mb": 256, "nodes": 2_000_000}
+    assert engine_settings(sf, "live")["hash_mb"] == 16 and engine_settings(sf, "live")["nodes"] is None
+    assert engine_settings(sf, "pilot", nodes=5000, hash_mb=16) == dict(s, nodes=5000, hash_mb=16)
+    with pytest.raises(ValueError):
+        engine_settings(sf, "nope")
+
+
+def test_deterministic_with_hash_256():
+    pairs = [(WIN_ROOK, "h2h3"), (WIN_ROOK, "d1d5"), (BLACK_WIN_ROOK, "h7h6")]
+    runs = []
+    for order in (pairs, pairs[::-1]):
+        with StockfishEvaluator(cfg(hash_mb=256)) as e:
+            got = {(f, m): e.analyse_move(chess.Board(f), M(m)) for f, m in order}
+        runs.append(got)
+    assert runs[0] == runs[1]

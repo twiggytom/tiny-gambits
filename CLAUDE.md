@@ -78,7 +78,10 @@ src/
   prompts.py          # the single fixed prompt template
   sft_data.py         # SFT examples (one per player move) + dev/test leakage filter
   chess_utils.py      # setup move, UCI parsing, legality, solution checking
-  stockfish.py        # engine wrapper, node-limited eval, caching
+  stockfish.py        # engine wrapper (pinned SF 19 install, analyse_move / win_prob, cache, bench), engine_settings(profile)
+  solution_wp.py      # pre-compute wp(solution) for the 16k GRPO pool at 2M nodes (resumable, multiprocess); --verify (run on Colab before GRPO)
+  node_pilot.py       # node-limit pilot, local: --build-input (304 positions) / --run (10M ref + candidates, resumable) / --analyze
+  sf_timing.py        # Colab L4 timing: bench check vs. Mac + 200 searches per candidate, one engine per vCPU
   rewards.py          # binary_reward (1 solution/any mate, 0 other, -1 illegal) and stockfish_reward (-1 illegal, 1 solution/mate, 0 game-ending draw, else 1 + 2·min(0, Δwp)); no engine call for terminal moves
   train_sft.py        # SFT (Unsloth QLoRA on GPU / peft on CPU), completion-only loss, Hub checkpoints, merge
   project_compute.py  # project Kaggle GPU-h for the other SFT splits from one measured run
@@ -90,10 +93,10 @@ src/
   train_grpo.py
   evaluate.py         # batched interactive eval harness, metrics, saved per-puzzle results (vLLM / HF backends)
   analysis.py         # bootstrap CIs, McNemar, plots
-configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 settings + reward penalty; `nodes: null` until the node-limit pilot)
+configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 + profiles solution (2M nodes, 256 MB) / pilot (256 MB) / live (16 MB, `nodes: null` until the node-limit pilot) + reward values)
 requirements-gpu.txt  # pinned GPU eval env (Kaggle), from the Step 0 pip freeze
 requirements-train.txt # GPU training env (unsloth, wandb), installed in a venv on top of the eval env
-notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw)
+notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw; colab_sf_timing.ipynb = Stockfish timing on a Colab L4 runtime)
 data/splits/          # saved PuzzleId lists per split
 tests/
 ```
@@ -103,6 +106,11 @@ tests/
 ```bash
 pip install -r requirements.txt   # setup
 python -m pytest                  # run tests (from repo root)
+python -m src.stockfish --install   # pinned Stockfish 19 -> ~/.cache/tiny-gambits/stockfish/ (engine tests skip without it)
+python -m src.solution_wp --config configs/rewards.yaml --workers 8   # pool solution wp, 2M nodes (Mac, resumable)
+python -m src.solution_wp --config configs/rewards.yaml --verify      # 50 fixed positions must match exactly (Colab, before GRPO)
+python -m src.node_pilot --config configs/rewards.yaml --build-input --seed 0   # pilot input (needs the 2M file); commit before Colab
+python -m src.node_pilot --config configs/rewards.yaml --run --workers 8        # local accuracy (10M ref + candidates); --analyze re-runs analysis
 python -m src.data --config configs/data.yaml --seed 0   # build data/splits/ (~1 min)
 python -m src.sft_data --config configs/data.yaml --split sft --seed 0   # build data/processed/sft.jsonl (150k puzzles; also sft_50k, sft_15k, sft_5k)
 python -m src.evaluate --config configs/eval.yaml --model <path|hub id> --backend vllm --split dev --run-name <name> --seed 0   # GPU eval; test split needs --final

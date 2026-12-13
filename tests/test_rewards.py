@@ -32,8 +32,11 @@ class FakeEvaluator:
 
 
 def dense(text, wps=None, fen=TWO_MATES, solution=SOLUTION, board=None):
+    """``wps`` maps uci -> wp; the solution's entry is the pre-computed wp_solution (default 1.0)."""
+    wps = dict(wps or {})
+    wp_solution = wps.pop(solution.uci(), 1.0)
     ev = FakeEvaluator(wps)
-    r, d = stockfish_reward(text, board or chess.Board(fen), solution, ev, CFG)
+    r, d = stockfish_reward(text, board or chess.Board(fen), solution, ev, wp_solution, CFG)
     return r, d, ev
 
 
@@ -44,7 +47,10 @@ def binary(text, fen=TWO_MATES, solution=SOLUTION, board=None):
 def test_config_file_values():
     cfg = load_config("configs/rewards.yaml")["reward"]
     assert cfg == CFG
-    assert load_config("configs/rewards.yaml")["stockfish"]["nodes"] is None  # set by the pilot
+    sf = load_config("configs/rewards.yaml")["stockfish"]
+    assert sf["live"]["nodes"] is None  # set by the pilot
+    assert sf["solution"]["nodes"] == 2_000_000 and sf["solution"]["hash_mb"] == 256
+    assert sf["live"]["hash_mb"] == 16 and sf["pilot"]["reference"] == {"nodes": 10_000_000, "hash_mb": 256} and sf["pilot"]["candidate_hash_mb"] == 16 and sf["threads"] == 1
 
 
 # ---------- shared: illegal / unparseable ----------
@@ -128,7 +134,7 @@ def test_dense_worse_move_formula():
     r, d, ev = dense("g1f1", {"g1f1": 0.70, "a1a8": 0.95})
     assert r == pytest.approx(0.5) and d["case"] == "engine"
     assert d["wp_model"] == 0.70 and d["wp_solution"] == 0.95 and d["diff"] == pytest.approx(-0.25)
-    assert ev.calls == ["g1f1", "a1a8"]
+    assert ev.calls == ["g1f1"]  # only the model's move is searched
 
 
 def test_dense_better_than_solution_is_clipped_to_one():
@@ -145,7 +151,7 @@ def test_dense_won_to_lost_is_minus_one():
 
 def test_dense_quiet_move_in_stalemate_position_uses_engine():
     r, d, ev = dense("g1g2", {"g1g2": 0.9, "g1g7": 1.0}, fen=STALEMATE, solution=M("g1g7"))
-    assert r == pytest.approx(0.8) and ev.calls == ["g1g2", "g1g7"]
+    assert r == pytest.approx(0.8) and ev.calls == ["g1g2"]
 
 
 @pytest.mark.parametrize("wm", [0.0, 0.1, 0.5, 0.9, 1.0])
@@ -168,4 +174,9 @@ def test_uses_position_after_setup_move():
     assert dense("d7d8", board=board, solution=sol)[0] == -1.0  # the setup move itself
     assert binary("e2e4", board=board, solution=sol)[0] == 0.0
     r, _, ev = dense("e2e4", {"e2e4": 0.5, "e2e8": 0.9}, board=board, solution=sol)
-    assert r == pytest.approx(0.2) and ev.calls == ["e2e4", "e2e8"]
+    assert r == pytest.approx(0.2) and ev.calls == ["e2e4"]
+
+
+def test_dense_wp_solution_out_of_range_raises():
+    with pytest.raises(ValueError):
+        dense("g1f1", {"g1f1": 0.5, "a1a8": 1.5})

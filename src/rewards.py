@@ -14,6 +14,8 @@ Stockfish (continuous, dense), checked in this order:
 
 ``wp`` is the engine's WDL expectation (W + D/2) for the model's side after a search restricted to
 that move from the puzzle position (``src.stockfish.StockfishEvaluator.win_prob``).
+``wp(solution move)`` is pre-computed (2M nodes, ``src/solution_wp.py``) and passed in; only the
+model's move is searched live (the ``live`` profile's node limit). Decided 2026-12-12.
 Steps 2–4 never start the engine: a finished game has nothing to search.
 """
 
@@ -69,11 +71,13 @@ def stockfish_reward(
     board: chess.Board,
     solution_move: chess.Move,
     evaluator,
+    wp_solution: float,
     cfg: dict,
 ) -> tuple[float, dict]:
     """Continuous reward for the model output ``text`` on ``board`` (the position the model saw).
 
-    ``evaluator`` needs ``win_prob(board, move) -> float``; it is only called in step 5.
+    ``evaluator`` needs ``win_prob(board, move) -> float``; it is only called in step 5, and only
+    for the model's move. ``wp_solution`` is the pre-computed wp of ``solution_move``.
     """
     status, move = check_move(text, board)
     d = _details(status, move)
@@ -91,7 +95,8 @@ def stockfish_reward(
             return 1.0, d
         d["case"] = "draw"
         return float(cfg["draw"]), d
+    if not 0.0 <= wp_solution <= 1.0:
+        raise ValueError(f"wp_solution must be in [0, 1], got {wp_solution}")
     wp_m = evaluator.win_prob(board, move)
-    wp_s = evaluator.win_prob(board, solution_move)
-    d.update(case="engine", wp_model=wp_m, wp_solution=wp_s, diff=wp_m - wp_s)
-    return dense_reward_from_wp(wp_m, wp_s), d
+    d.update(case="engine", wp_model=wp_m, wp_solution=wp_solution, diff=wp_m - wp_solution)
+    return dense_reward_from_wp(wp_m, wp_solution), d

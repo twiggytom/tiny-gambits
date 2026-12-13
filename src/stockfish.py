@@ -108,6 +108,28 @@ def resolve_binary(cfg: dict) -> Path:
     return Path(path) if path else default_binary_path()
 
 
+PROFILES = ("solution", "pilot", "live")
+
+
+def engine_settings(cfg: dict, profile: str, nodes: int | None = None, hash_mb: int | None = None) -> dict:
+    """Flat evaluator settings from the ``stockfish:`` config block and one profile.
+
+    ``solution`` (pre-computed solution wp), ``pilot`` (node-limit pilot; pass ``nodes``),
+    ``live`` (GRPO model moves). ``nodes`` / ``hash_mb`` override the profile's values
+    (the pilot has no single setting, so it always passes both).
+    """
+    if profile not in PROFILES:
+        raise ValueError(f"Unknown Stockfish profile {profile!r}; expected one of {PROFILES}")
+    prof = cfg[profile]
+    return {
+        "version": cfg["version"],
+        "path": cfg.get("path"),
+        "threads": cfg["threads"],
+        "hash_mb": hash_mb if hash_mb is not None else prof.get("hash_mb"),
+        "nodes": nodes if nodes is not None else prof.get("nodes"),
+    }
+
+
 class StockfishEvaluator:
     """Node-limited Stockfish returning engine-WDL win probabilities for a given move.
 
@@ -152,10 +174,13 @@ class StockfishEvaluator:
     def close(self) -> None:
         self.engine.quit()
 
-    def win_prob(self, board: chess.Board, move: chess.Move) -> float:
-        """Engine WDL expectation (W + D/2) for the side to move on ``board`` if it plays ``move``.
+    def analyse_move(self, board: chess.Board, move: chess.Move) -> dict:
+        """Search ``board`` restricted to ``move``; everything from the side to move's view.
 
-        ``move`` must be legal on ``board``. Does not mutate ``board``.
+        Returns ``wp`` (WDL expectation W + D/2), ``w``/``d``/``l`` (engine permille),
+        ``score_cp`` / ``score_mate`` (one of them None), ``depth``, ``seldepth``, ``nodes``
+        (actually searched) and ``pv`` (first 5 moves, UCI). ``move`` must be legal on ``board``.
+        Does not mutate ``board``. Cached by (FEN, move).
         """
         if not board.is_legal(move):
             raise ValueError(f"Illegal move {move.uci()} for {board.fen()}")
@@ -176,15 +201,33 @@ class StockfishEvaluator:
             raise RuntimeError(f"Search ignored searchmoves: pv {pv} for move {move.uci()} on {key[0]}")
         if "wdl" not in info:
             raise RuntimeError(f"Engine did not report WDL for {key}")
-        wp = float(info["wdl"].pov(root.turn).expectation())
-        self.cache[key] = wp
-        return wp
+        wdl = info["wdl"].pov(root.turn)
+        score = info["score"].pov(root.turn)
+        out = {
+            "wp": float(wdl.expectation()),
+            "w": int(wdl.wins),
+            "d": int(wdl.draws),
+            "l": int(wdl.losses),
+            "score_cp": score.score(),
+            "score_mate": score.mate(),
+            "depth": info.get("depth"),
+            "seldepth": info.get("seldepth"),
+            "nodes": info.get("nodes"),
+            "pv": [m.uci() for m in pv[:5]],
+        }
+        self.cache[key] = out
+        return out
+
+    def win_prob(self, board: chess.Board, move: chess.Move) -> float:
+        """Engine WDL expectation (W + D/2) for the side to move on ``board`` if it plays ``move``."""
+        return self.analyse_move(board, move)["wp"]
 
     def info(self) -> dict:
         """Settings to record in run_info.json."""
         return {
             "engine": self.engine.id.get("name"),
             "binary": str(self.binary),
+            "binary_sha256": _sha256(self.binary),
             "nodes": self.nodes,
             "threads": self.threads,
             "hash_mb": self.hash_mb,
