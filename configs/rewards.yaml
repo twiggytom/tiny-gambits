@@ -1,0 +1,22 @@
+# Stockfish evaluator and rewards (see docs/PLAN.md → Rewards, Stockfish).
+# Install the pinned binary:  python -m src.stockfish --install
+# Check the binary:           python -m src.stockfish --config configs/rewards.yaml --bench
+
+stockfish:
+  version: "19"          # frozen 2026-12-12; the engine's `id name` must be exactly "Stockfish 19"
+  path: null             # null -> the pinned release installed under ~/.cache/tiny-gambits/stockfish/
+  threads: 1             # frozen 2026-12-12 (deterministic node-limited search)
+  hash_mb: 16            # cleared before every search (ucinewgame), so results don't depend on order
+  nodes: null            # node limit per search: set from the node-limit pilot. null -> the evaluator refuses to start
+
+# Rewards (frozen 2026-12-12; src/rewards.py, docs/PLAN.md → Rewards).
+# Binary:    illegal/unparseable -> illegal_penalty; solution or any mate -> binary_correct; else binary_incorrect.
+# Stockfish: illegal/unparseable -> illegal_penalty; solution -> 1; any mate -> 1; a move that ends the game
+#            in a draw (stalemate, insufficient material, 75-move rule) -> draw; all without the engine.
+#            Otherwise r = 1 + 2 * min(0, wp(model move) - wp(solution move)) in [-1, 1],
+#            wp = engine WDL expectation (W + D/2) for the model's side, restricted root search (searchmoves).
+reward:
+  illegal_penalty: -1.0  # same under both rewards
+  binary_correct: 1.0
+  binary_incorrect: 0.0
+  draw: 0.0              # Stockfish reward for a game-ending drawing move

@@ -52,17 +52,20 @@ Research question: how do different post-training methods (SFT, GRPO with dense 
 
 | Reward | Definition |
 |---|---|
-| Stockfish (dense) | Change in win probability after the move, normalized to [-1, 1] |
-| Binary (sparse) | 1 if the move is the solution move **or any checkmating move**, 0 otherwise |
-| Illegal / unparseable | Same fixed penalty under both rewards |
+| Stockfish (dense, continuous) | Checked in order (frozen 2026-12-12): illegal/unparseable → -1; the solution move → 1; **any checkmating move → 1**; a move that **ends the game in a draw** (stalemate, insufficient material, 75-move rule) → **0**; none of these use the engine. Otherwise `r = 1 + 2 · min(0, wp(model move) − wp(solution move))` in [-1, 1], `wp` = engine win probability for the model's side (see Stockfish), reference = the **puzzle solution move** (a move at least as good scores 1). Repetition draws can't be detected (positions are bare FENs) |
+| Binary (sparse, discrete) | 1 if the move is the solution move **or any checkmating move**, 0 for any other legal move, -1 if illegal/unparseable (frozen 2026-12-12) |
+| Illegal / unparseable | **-1** under both rewards (frozen 2026-12-12). Code: `src/rewards.py` (`binary_reward`, `stockfish_reward`); values in `configs/rewards.yaml` `reward:` |
 
 ### Stockfish
 
 - Run locally via `python-chess` (no external APIs)
-- Fixed Stockfish version, same binary on Colab and Kaggle (record version number here)
-- Search limited by **fixed node count** (value set during pilot)
-- Win probability via `score.wdl(model="sf").expectation()`
-- **Cache evaluations** keyed by (position, move) — many of the 16 completions repeat
+- **Stockfish 19** (frozen 2026-12-12), official `sf_19` release `stockfish-linux-x86-64-universal.tar.gz` (sha256 `9defc0d4…611f`), the same binary on Colab and Kaggle; macOS universal build for local tests. Pinned in `src/stockfish.py` (`python -m src.stockfish --install`); local bench signature 2,497,913 nodes
+- `Threads=1`, `Hash=16` MB (frozen 2026-12-12); `configs/rewards.yaml`
+- Search limited by **fixed node count** (value set during the node-limit pilot; `nodes: null` until then)
+- **Win probability = the engine's own WDL** (`UCI_ShowWDL=true`), expectation `W + D/2`, from the side to move = the model's side (changed 2026-12-12 from python-chess's `score.wdl(model="sf")` re-implementation)
+- **Restricted root search:** each move (model's and solution) is scored by searching the puzzle position with `searchmoves` = that move only, so both share the root, side to move and node budget
+- Every search starts from a cleared hash (`ucinewgame`) on a bare FEN (no move history): a result depends only on (FEN, move, nodes), deterministic and order-independent
+- **Cache evaluations** keyed by (FEN, move) — many of the 16 completions repeat
 
 ### Compute & Hardware
 
@@ -200,9 +203,9 @@ Write these down **before** running the main experiment. Draft:
 - [x] SFT learning rate: **2e-4** (frozen 2026-11-25). The sft_5k sweep (1e-4 / 2e-4 / 5e-4) could not separate the LRs on dev: first-move 0.2% / 0.6% / 0.8%, all below the random-legal baseline, McNemar p ≥ 0.375 for every pair, full-solution 0 for all. The first-move rule was therefore uninformative; 2e-4 was chosen for the lowest training loss (1.31 vs 1.36 / 1.37, mean of the last 10 logged) and the most varied outputs (49 distinct first moves vs 10 / 25). Set in `configs/sft.yaml` `lr`
 - [ ] GRPO learning rate
 - [ ] Stockfish node limit
-- [ ] Stockfish version
+- [x] Stockfish version: **19** (frozen 2026-12-12), Threads 1, Hash 16 MB, engine WDL
 - [x] Rating band boundaries: `<1000, 1000–1200, 1200–1400, 1400–1600, 1600–1800, 1800–2000, 2000–2200, ≥2200` (8 bands)
-- [ ] Illegal-move penalty value
+- [x] Illegal-move penalty value: **-1** under both rewards (frozen 2026-12-12)
 - [ ] Final list of analyzed themes
 - [x] Prompt template text: v1, see Evaluation → Prompt template
 

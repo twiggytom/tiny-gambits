@@ -1,0 +1,38 @@
+{
+  "run_name": "screen-12k",
+  "model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+  "backend": "vllm",
+  "dtype": "float16",
+  "gpu": "Tesla T4",
+  "per_band": 1500,
+  "split_name": "grpo_screen_12k",
+  "n_puzzles": 12000,
+  "n_positions": 29519,
+  "limit": null,
+  "seed": 0,
+  "position_seed": "sha256(f'{seed}:{PuzzleId}:{ply}')[:4] & 0x7fffffff",
+  "prompt_version": "v1",
+  "sampling_params": {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "top_k": -1,
+    "min_p": 0.0,
+    "repetition_penalty": 1.0,
+    "presence_penalty": 0.0,
+    "frequency_penalty": 0.0,
+    "max_tokens": 16,
+    "n": 16
+  },
+  "batch_size": 512,
+  "commit": "8782ad311f4a8287f06765144701b400e00e630e",
+  "versions": {
+    "python": "3.13.16",
+    "chess": "1.11.2",
+    "pandas": "2.3.3",
+    "transformers": "5.20.2",
+    "torch": "2.14.0",
+    "vllm": "0.34.0"
+  },
+  "started_utc": "2026-12-12T00:04:04.079317+00:00",
+  "seconds": 9144.757715
+}

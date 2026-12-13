@@ -58,6 +58,7 @@ hf_cache/
 stockfish/
 stockfish*
 !src/stockfish.py
+!tests/test_stockfish.py
 *.sqlite
 *.db
 

@@ -1,0 +1,97 @@
+"""GRPO rewards (frozen 2026-12-12, docs/PLAN.md → Rewards). ``cfg`` = the ``reward:`` block of
+``configs/rewards.yaml``.
+
+Binary (discrete, sparse):
+    illegal / unparseable -> -1;  solution move or any checkmating move -> 1;  any other legal move -> 0.
+
+Stockfish (continuous, dense), checked in this order:
+    1. illegal / unparseable                -> -1
+    2. the solution move                    -> 1    (no search)
+    3. a checkmating move                   -> 1    (no search)
+    4. a move that ends the game in a draw  -> 0    (no search): stalemate, insufficient material,
+       75-move rule. Repetition can't be seen: positions are bare FENs without history.
+    5. otherwise  r = 1 + 2 * min(0, wp(model move) - wp(solution move))   in [-1, 1]
+
+``wp`` is the engine's WDL expectation (W + D/2) for the model's side after a search restricted to
+that move from the puzzle position (``src.stockfish.StockfishEvaluator.win_prob``).
+Steps 2–4 never start the engine: a finished game has nothing to search.
+"""
+
+from __future__ import annotations
+
+import chess
+
+from src.chess_utils import MoveStatus, check_move, is_correct_move
+
+
+def dense_reward_from_wp(wp_model: float, wp_solution: float) -> float:
+    return 1.0 + 2.0 * min(0.0, wp_model - wp_solution)
+
+
+def game_end_after(board: chess.Board, move: chess.Move) -> chess.Termination | None:
+    """How the game ends right after the (legal) ``move``, or None. Does not mutate ``board``."""
+    after = board.copy(stack=False)
+    after.push(move)
+    outcome = after.outcome(claim_draw=False)
+    return outcome.termination if outcome is not None else None
+
+
+def _details(status: MoveStatus, move: chess.Move | None) -> dict:
+    return {
+        "status": status.value,
+        "move": move.uci() if move is not None else None,
+        "case": None,  # illegal | solution | checkmate | draw | engine | incorrect
+        "termination": None,
+        "wp_model": None,
+        "wp_solution": None,
+        "diff": None,
+    }
+
+
+def binary_reward(
+    text: str, board: chess.Board, solution_move: chess.Move, cfg: dict
+) -> tuple[float, dict]:
+    """Discrete reward for the model output ``text`` on ``board`` (the position the model saw)."""
+    status, move = check_move(text, board)
+    d = _details(status, move)
+    if status is not MoveStatus.LEGAL:
+        d["case"] = "illegal"
+        return float(cfg["illegal_penalty"]), d
+    if is_correct_move(board, move, solution_move):
+        d["case"] = "solution" if move == solution_move else "checkmate"
+        return float(cfg["binary_correct"]), d
+    d["case"] = "incorrect"
+    return float(cfg["binary_incorrect"]), d
+
+
+def stockfish_reward(
+    text: str,
+    board: chess.Board,
+    solution_move: chess.Move,
+    evaluator,
+    cfg: dict,
+) -> tuple[float, dict]:
+    """Continuous reward for the model output ``text`` on ``board`` (the position the model saw).
+
+    ``evaluator`` needs ``win_prob(board, move) -> float``; it is only called in step 5.
+    """
+    status, move = check_move(text, board)
+    d = _details(status, move)
+    if status is not MoveStatus.LEGAL:
+        d["case"] = "illegal"
+        return float(cfg["illegal_penalty"]), d
+    if move == solution_move:
+        d.update(case="solution", diff=0.0)
+        return 1.0, d
+    end = game_end_after(board, move)
+    if end is not None:
+        d["termination"] = end.name.lower()
+        if end is chess.Termination.CHECKMATE:
+            d["case"] = "checkmate"
+            return 1.0, d
+        d["case"] = "draw"
+        return float(cfg["draw"]), d
+    wp_m = evaluator.win_prob(board, move)
+    wp_s = evaluator.win_prob(board, solution_move)
+    d.update(case="engine", wp_model=wp_m, wp_solution=wp_s, diff=wp_m - wp_s)
+    return dense_reward_from_wp(wp_m, wp_s), d

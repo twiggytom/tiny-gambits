@@ -56,6 +56,7 @@ For routine edits within a component you've already read the plan for, you don't
 - **Never inherit a model's `generation_config.json`.** Qwen2.5-Instruct ships `temperature 0.7, top_p 0.8, top_k 20, repetition_penalty 1.05`, and HF `generate()` applies the repetition penalty even with `do_sample=False`. This broke HF greedy decoding on 5/20 puzzles. Eval: the HF backend uses `greedy_generation_config()`; vLLM uses explicit `SamplingParams`. **GRPO sampling and the GRPO pool filter must set every sampling param explicitly** (temperature, `top_p=1`, top_k off, `repetition_penalty=1`) and log them, including inside TRL's generation config.
 - **vLLM is the only backend for reported evals.** HF is for local CPU checks and parity tests. After the fix, parity was 20/20 vs vLLM for the untrained 3B model.
 - **Debug locally before burning GPU time.** The Mac has 24 GB RAM, and `Qwen/Qwen2.5-3B-Instruct` (+ 0.5B, a tiny test Qwen) is in the local HF cache. 3B in fp32 on CPU is fine for logit/argmax checks on ~20 prompts.
+- **Stockfish (`src/stockfish.py`):** win probability is the engine's own WDL (`UCI_ShowWDL`) expectation W + D/2 for the side to move, from a search restricted to the move (`root_moves`) in the pre-move position; every search clears the hash (`game=object()` → `ucinewgame`) on a bare FEN so results are deterministic and order-independent. Install the pinned binary with `python -m src.stockfish --install` (engine tests skip without it). Puzzle positions are nearly always winning (wp(solution) ≈ 1).
 - **Reference numbers (dev):** untrained 3B = 0% first-move accuracy (it emits `d5`/`d7d6` regardless of board); random legal move ≈ 5.0%. A trained model should be far above 5%.
 
 ### Kaggle workflow
@@ -78,7 +79,7 @@ src/
   sft_data.py         # SFT examples (one per player move) + dev/test leakage filter
   chess_utils.py      # setup move, UCI parsing, legality, solution checking
   stockfish.py        # engine wrapper, node-limited eval, caching
-  rewards.py          # Stockfish (dense) and binary (sparse) rewards
+  rewards.py          # binary_reward (1 solution/any mate, 0 other, -1 illegal) and stockfish_reward (-1 illegal, 1 solution/mate, 0 game-ending draw, else 1 + 2·min(0, Δwp)); no engine call for terminal moves
   train_sft.py        # SFT (Unsloth QLoRA on GPU / peft on CPU), completion-only loss, Hub checkpoints, merge
   project_compute.py  # project Kaggle GPU-h for the other SFT splits from one measured run
   merge_adapter.py    # merge a (Hub) adapter into the 16-bit base for eval without retraining; --push uploads {run}-merged-{bf16|fp16}
@@ -89,7 +90,7 @@ src/
   train_grpo.py
   evaluate.py         # batched interactive eval harness, metrics, saved per-puzzle results (vLLM / HF backends)
   analysis.py         # bootstrap CIs, McNemar, plots
-configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw)
+configs/              # one config per run (data.yaml = data pipeline, eval.yaml = eval harness, sft.yaml = SFT (all scales; frozen LR), grpo_pool.yaml = pool filter + frozen GRPO sampling params + pool draw, rewards.yaml = Stockfish 19 settings + reward penalty; `nodes: null` until the node-limit pilot)
 requirements-gpu.txt  # pinned GPU eval env (Kaggle), from the Step 0 pip freeze
 requirements-train.txt # GPU training env (unsloth, wandb), installed in a venv on top of the eval env
 notebooks/            # thin Colab / Kaggle runners (kaggle_eval.ipynb = vLLM eval on one T4; kaggle_sft.ipynb = SFT train → merge → dev eval; kaggle_grpo_pool.ipynb = pool screen + draw)
