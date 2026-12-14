@@ -9,18 +9,23 @@ from src.data import load_config
 from src.rewards import binary_reward, stockfish_reward
 from src.stockfish import default_binary_path
 from src.train_grpo import (
+    GROUP_CLASSES,
+    OPTIONAL_RUN_FILES,
     RUN_FILES,
     GrpoReward,
     _Collect,
     check_sampling_params,
     checkpoint_dir_in_repo,
+    classify_group,
     completion_text,
     fetch_finished_run,
     filter_supported,
     grpo_kwargs,
     grpo_run_name,
+    group_outcomes,
     hub_run_state,
     load_grpo_rows,
+    merge_group_outcomes,
     parse_args,
     prompt_text,
     step_record,
@@ -317,6 +322,25 @@ def test_fetch_finished_run(tmp_path):
         fetch_finished_run("me/r", tmp_path, 2000, download)
 
 
+def test_fetch_finished_run_tolerates_missing_optional_files(tmp_path):
+    class EntryNotFoundError(Exception):
+        pass
+
+    def download(repo, fn, local_dir):
+        if fn in OPTIONAL_RUN_FILES:
+            raise EntryNotFoundError(fn)
+        if fn == "train_info.json":
+            (tmp_path / fn).write_text(json.dumps({"n_steps": 500}))
+
+    assert fetch_finished_run("me/r", tmp_path, 500, download)["n_steps"] == 500
+
+    def broken(repo, fn, local_dir):
+        raise EntryNotFoundError(fn)  # a required file missing still fails
+
+    with pytest.raises(EntryNotFoundError):
+        fetch_finished_run("me/r", tmp_path, 500, broken)
+
+
 def test_parse_args_guards():
     base = ["--reward", "binary", "--seed", "0", "--max-steps", "500"]
     a = parse_args(base + ["--hub", "--wandb", "--resume", "auto", "--pilot", "--lr", "3e-6"])
@@ -345,6 +369,40 @@ def test_step_record_cases_and_ids():
     assert r["prompt_ids"] == ["a:0", "b:1"] and r["cases"] == {"solution": 1, "illegal": 3, "incorrect": 4}
     assert r["case_frac"] == {"checkmate": 0.0, "illegal": 0.375, "incorrect": 0.5, "solution": 0.125}
     assert step_record(1, 1.0, [], "binary")["case_frac"] == {}
+
+
+def test_group_outcomes_and_classes():
+    g = group_outcomes(["a", "a", "b", "b", "c", "c", "d", "d"], [1, 1, 0, 0, -1, -1, 1, 0],
+                       ["solution", "checkmate", "incorrect", "incorrect", "illegal", "illegal", "solution", "incorrect"])
+    assert list(g) == ["a", "b", "c", "d"]
+    assert g["a"] == {"n": 2, "cases": {"solution": 1, "checkmate": 1}, "reward_min": 1, "reward_max": 1}
+    assert [classify_group(g[k]) for k in "abcd"] == ["all_correct", "all_wrong", "all_illegal", "mixed"]
+    # binary01: wrong + illegal both score 0 -> zero std but no single case
+    assert classify_group({"n": 2, "cases": {"incorrect": 1, "illegal": 1}, "reward_min": 0, "reward_max": 0}) \
+        == "zero_std_other"
+
+
+def test_merge_group_outcomes_sums_split_groups():
+    a = group_outcomes(["x", "x"], [1, 1], ["solution", "solution"])
+    b = group_outcomes(["x", "y"], [0, -1], ["incorrect", "illegal"])
+    m = merge_group_outcomes([a, b])
+    assert m["x"] == {"n": 3, "cases": {"solution": 2, "incorrect": 1}, "reward_min": 0, "reward_max": 1}
+    assert classify_group(m["x"]) == "mixed" and classify_group(m["y"]) == "all_illegal"
+    assert a["x"]["n"] == 2  # inputs not mutated
+
+
+def test_reward_records_groups_and_step_record_counts():
+    f = GrpoReward("binary", RCFG)
+    # FEN's solution is d1d8; "zz" is unparseable -> illegal
+    f(None, ["d1d8", "d1d8", "zz", "zz", "d1d8", "zz"], fen=[FEN] * 6, solution=["d1d8"] * 6,
+      wp_solution=[1.0] * 6, id=["a:0", "a:0", "b:1", "b:1", "c:0", "c:0"])
+    groups = f.calls[0]["groups"]
+    assert groups["a:0"]["cases"] == {"solution": 2} and groups["b:1"]["cases"] == {"illegal": 2}
+    r = step_record(3, 1.0, f.calls, "binary")
+    assert r["n_groups"] == 3 and list(r["group_counts"]) == list(GROUP_CLASSES)
+    assert r["group_counts"] == {"all_correct": 1, "all_wrong": 0, "all_illegal": 1, "zero_std_other": 0, "mixed": 1}
+    assert r["groups"]["c:0"]["class"] == "mixed"
+    assert step_record(1, 1.0, [], "binary")["n_groups"] == 0
 
 
 # ---------- timing ----------

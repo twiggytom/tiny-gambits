@@ -37,8 +37,8 @@ grpo:
   num_iterations: 1           # mu = 1, FROZEN 2026-12-13: one optimizer step per generation batch (on-policy)
   loss_type: dapo             # FROZEN 2026-12-13 (TRL 1.15's default, now set explicitly)
 
-train:                        # optimizer + schedule FROZEN 2026-12-13; only the LR is open (set by the pilot)
-  lr: 1.0e-5                  # PLACEHOLDER until the pilot picks one of pilot.lrs (override: --lr)
+train:                        # optimizer + schedule FROZEN 2026-12-13; LR FROZEN 2026-12-14 (pilot)
+  lr: 1.0e-5                  # FROZEN 2026-12-14: chosen by the 500-step pilot's selection rule (all 3 LRs tied with SFT on greedy dev)
   lr_scheduler: constant_with_warmup
   warmup_steps: 20            # linear warmup, then constant (TRL 1.15's GRPOConfig has no warmup_ratio)
   optim: adamw_8bit           # hf-cpu backend falls back to adamw_torch

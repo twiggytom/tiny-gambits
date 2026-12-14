@@ -1,0 +1,231 @@
+{
+  "runs": {
+    "3e-06": {
+      "run": "grpo-pilot-binary-lr3e-6-s0",
+      "evals": {
+        "250": {
+          "first_move_acc": 0.25,
+          "full_solution_acc": 0.106,
+          "illegal_rate": 0.1056782334384858,
+          "unparseable_rate": 0.0,
+          "first_move_illegal_rate": 0.108,
+          "first_move_unparseable_rate": 0.0,
+          "n_puzzles": 500
+        },
+        "500": {
+          "first_move_acc": 0.25,
+          "full_solution_acc": 0.108,
+          "illegal_rate": 0.09921259842519685,
+          "unparseable_rate": 0.0,
+          "first_move_illegal_rate": 0.096,
+          "first_move_unparseable_rate": 0.0,
+          "n_puzzles": 500
+        }
+      },
+      "diagnostics": {
+        "reward_first50": 0.06640625,
+        "reward_last50": 0.26609375,
+        "illegal_frac_first50": 0.20078125,
+        "illegal_frac_last50": 0.11890625,
+        "grad_norm_mean": 0.7320026744008065,
+        "grad_norm_max": 2.8376688957214355,
+        "frac_reward_zero_std_last50": 0.1625,
+        "n_logged_steps": 500
+      }
+    },
+    "1e-05": {
+      "run": "grpo-pilot-binary-lr1e-5-s0",
+      "evals": {
+        "250": {
+          "first_move_acc": 0.228,
+          "full_solution_acc": 0.094,
+          "illegal_rate": 0.11217948717948718,
+          "unparseable_rate": 0.0,
+          "first_move_illegal_rate": 0.112,
+          "first_move_unparseable_rate": 0.0,
+          "n_puzzles": 500
+        },
+        "500": {
+          "first_move_acc": 0.256,
+          "full_solution_acc": 0.11,
+          "illegal_rate": 0.09953343701399689,
+          "unparseable_rate": 0.0,
+          "first_move_illegal_rate": 0.102,
+          "first_move_unparseable_rate": 0.0,
+          "n_puzzles": 500
+        }
+      },
+      "diagnostics": {
+        "reward_first50": 0.07,
+        "reward_last50": 0.32859375,
+        "illegal_frac_first50": 0.19875,
+        "illegal_frac_last50": 0.08546875,
+        "grad_norm_mean": 1.9757047570943833,
+        "grad_norm_max": 6.124288558959961,
+        "frac_reward_zero_std_last50": 0.56,
+        "n_logged_steps": 500
+      }
+    },
+    "3e-05": {
+      "run": "grpo-pilot-binary-lr3e-5-s0",
+      "evals": {
+        "250": {
+          "first_move_acc": 0.238,
+          "full_solution_acc": 0.102,
+          "illegal_rate": 0.0949367088607595,
+          "unparseable_rate": 0.0,
+          "first_move_illegal_rate": 0.094,
+          "first_move_unparseable_rate": 0.0,
+          "n_puzzles": 500
+        },
+        "500": {
+          "first_move_acc": 0.252,
+          "full_solution_acc": 0.104,
+          "illegal_rate": 0.096875,
+          "unparseable_rate": 0.0,
+          "first_move_illegal_rate": 0.102,
+          "first_move_unparseable_rate": 0.0,
+          "n_puzzles": 500
+        }
+      },
+      "diagnostics": {
+        "reward_first50": 0.08921875,
+        "reward_last50": 0.3153125,
+        "illegal_frac_first50": 0.1909375,
+        "illegal_frac_last50": 0.09890625,
+        "grad_norm_mean": 1.8283642717301845,
+        "grad_norm_max": 6.406090259552002,
+        "frac_reward_zero_std_last50": 0.6425,
+        "n_logged_steps": 500
+      }
+    }
+  },
+  "step0_sft": {
+    "first_move_acc": 0.256,
+    "full_solution_acc": 0.112,
+    "illegal_rate": 0.10815047021943573,
+    "unparseable_rate": 0.0,
+    "first_move_illegal_rate": 0.106,
+    "first_move_unparseable_rate": 0.0,
+    "n_puzzles": 500
+  },
+  "table": [
+    {
+      "lr": 3e-06,
+      "step": 250,
+      "first_move_acc": 0.25,
+      "full_solution_acc": 0.106,
+      "illegal_rate": 0.1056782334384858,
+      "unparseable_rate": 0.0,
+      "first_move_illegal_rate": 0.108,
+      "first_move_unparseable_rate": 0.0,
+      "n_puzzles": 500
+    },
+    {
+      "lr": 3e-06,
+      "step": 500,
+      "first_move_acc": 0.25,
+      "full_solution_acc": 0.108,
+      "illegal_rate": 0.09921259842519685,
+      "unparseable_rate": 0.0,
+      "first_move_illegal_rate": 0.096,
+      "first_move_unparseable_rate": 0.0,
+      "n_puzzles": 500
+    },
+    {
+      "lr": 1e-05,
+      "step": 250,
+      "first_move_acc": 0.228,
+      "full_solution_acc": 0.094,
+      "illegal_rate": 0.11217948717948718,
+      "unparseable_rate": 0.0,
+      "first_move_illegal_rate": 0.112,
+      "first_move_unparseable_rate": 0.0,
+      "n_puzzles": 500
+    },
+    {
+      "lr": 1e-05,
+      "step": 500,
+      "first_move_acc": 0.256,
+      "full_solution_acc": 0.11,
+      "illegal_rate": 0.09953343701399689,
+      "unparseable_rate": 0.0,
+      "first_move_illegal_rate": 0.102,
+      "first_move_unparseable_rate": 0.0,
+      "n_puzzles": 500
+    },
+    {
+      "lr": 3e-05,
+      "step": 250,
+      "first_move_acc": 0.238,
+      "full_solution_acc": 0.102,
+      "illegal_rate": 0.0949367088607595,
+      "unparseable_rate": 0.0,
+      "first_move_illegal_rate": 0.094,
+      "first_move_unparseable_rate": 0.0,
+      "n_puzzles": 500
+    },
+    {
+      "lr": 3e-05,
+      "step": 500,
+      "first_move_acc": 0.252,
+      "full_solution_acc": 0.104,
+      "illegal_rate": 0.096875,
+      "unparseable_rate": 0.0,
+      "first_move_illegal_rate": 0.102,
+      "first_move_unparseable_rate": 0.0,
+      "n_puzzles": 500
+    }
+  ],
+  "decision_step": 500,
+  "complete_lrs": [
+    3e-06,
+    1e-05,
+    3e-05
+  ],
+  "selection": {
+    "ranking": [
+      1e-05,
+      3e-05,
+      3e-06
+    ],
+    "top": 1e-05,
+    "second": 3e-05,
+    "mcnemar_top_vs_second": {
+      "only_first": 26,
+      "only_second": 24,
+      "p": 0.887724827340783
+    },
+    "alpha": 0.05,
+    "separated": false,
+    "chosen_lr": 1e-05,
+    "reason": "top two not separated (p >= alpha): the lower LR of the two"
+  },
+  "step_count_flags": {
+    "dev_change_first_to_last_step": {
+      "from_step": 250,
+      "to_step": 500,
+      "first_move_acc": [
+        0.228,
+        0.256
+      ],
+      "mcnemar": {
+        "only_first": 16,
+        "only_second": 30,
+        "p": 0.054076031858869555
+      },
+      "fell_significantly": false
+    },
+    "illegal_frac_rose": false,
+    "dev_illegal_rate_vs_sft": [
+      0.10815047021943573,
+      0.09953343701399689
+    ]
+  },
+  "prompt_order": {
+    "checked": true,
+    "common_steps": 500,
+    "steps_differing": [],
+    "identical": true
+  }
+}

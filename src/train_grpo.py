@@ -28,8 +28,9 @@ Pieces:
 Run (Colab L4), pilot: python -m src.train_grpo --config configs/grpo.yaml --reward binary --lr 1e-5 \
          --max-steps 500 --seed 0 --pilot --hub --wandb --resume auto
      timing test:  python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>
-Writes ``train_info.json``, ``timing.json``, ``log_history.json``, ``run_info.json``, ``prompt_ids.jsonl``
-into ``--out`` (default ``outputs/{run}``); trainer checkpoints go to ``{out}/trainer/``.
+Writes ``train_info.json``, ``timing.json``, ``log_history.json``, ``run_info.json``, ``prompt_ids.jsonl``,
+``groups.jsonl`` (per step and prompt: the 16 completions' reward cases and the group's class: all_correct /
+all_wrong / all_illegal / zero_std_other / mixed; added 2026-12-14, so the pilot runs don't have it) into ``--out`` (default ``outputs/{run}``); trainer checkpoints go to ``{out}/trainer/``.
 """
 
 from __future__ import annotations
@@ -166,6 +167,56 @@ def completion_text(c) -> str:
     raise TypeError(f"Unexpected completion format: {type(c)}")
 
 
+# --- per-group outcomes (one group = the 16 completions of one prompt) -----------------------
+
+CORRECT_CASES = ("solution", "checkmate")
+# all_correct / all_wrong (legal, not correct) / all_illegal (incl. unparseable) are the zero-std groups of the
+# binary reward; zero_std_other = equal rewards from mixed cases (binary01: wrong + illegal; dense: equal engine
+# rewards); mixed = the group has reward variance (the only groups that give a gradient under dapo).
+GROUP_CLASSES = ("all_correct", "all_wrong", "all_illegal", "zero_std_other", "mixed")
+
+
+def group_outcomes(ids, rewards, cases) -> dict[str, dict]:
+    """Per prompt id (insertion order): completion count, case counts and reward range."""
+    out: dict[str, dict] = {}
+    for i, r, c in zip(ids, rewards, cases, strict=True):
+        g = out.setdefault(i, {"n": 0, "cases": {}, "reward_min": r, "reward_max": r})
+        g["n"] += 1
+        g["cases"][c] = g["cases"].get(c, 0) + 1
+        g["reward_min"], g["reward_max"] = min(g["reward_min"], r), max(g["reward_max"], r)
+    return out
+
+
+def merge_group_outcomes(parts: list[dict[str, dict]]) -> dict[str, dict]:
+    """Combine the group outcomes of several reward calls (a group split across calls is summed)."""
+    out: dict[str, dict] = {}
+    for part in parts:
+        for i, g in part.items():
+            if i not in out:
+                out[i] = {"n": g["n"], "cases": dict(g["cases"]), "reward_min": g["reward_min"],
+                          "reward_max": g["reward_max"]}
+                continue
+            o = out[i]
+            o["n"] += g["n"]
+            for c, k in g["cases"].items():
+                o["cases"][c] = o["cases"].get(c, 0) + k
+            o["reward_min"], o["reward_max"] = min(o["reward_min"], g["reward_min"]), max(o["reward_max"], g["reward_max"])
+    return out
+
+
+def classify_group(g: dict) -> str:
+    if g["reward_min"] != g["reward_max"]:
+        return "mixed"
+    n, cases = g["n"], g["cases"]
+    if sum(cases.get(c, 0) for c in CORRECT_CASES) == n:
+        return "all_correct"
+    if cases.get("incorrect", 0) == n:
+        return "all_wrong"
+    if cases.get("illegal", 0) == n:
+        return "all_illegal"
+    return "zero_std_other"
+
+
 class GrpoReward:
     """TRL reward function (``binary``, ``binary01`` or ``dense``). Dataset columns fen / solution / wp_solution
     arrive as keyword lists aligned with ``completions``. ``calls`` keeps per-call timing and cases."""
@@ -199,6 +250,7 @@ class GrpoReward:
         ids = kwargs.get("id")
         self.calls.append({
             "prompt_ids": list(dict.fromkeys(ids)) if ids is not None else None,  # distinct, in order
+            "groups": group_outcomes(ids, rewards, [d["case"] for _, d in res]) if ids is not None else None,
             "seconds": time.perf_counter() - t0,
             "n_completions": len(items),
             "n_searches": n_search,
@@ -347,6 +399,10 @@ def step_record(step: int, seconds: float, calls: list[dict], kind: str = "binar
         cases.update(c["cases"])
     n = sum(c["n_completions"] for c in calls)
     ids = [i for c in calls for i in (c.get("prompt_ids") or [])]
+    groups = merge_group_outcomes([c["groups"] for c in calls if c.get("groups")])
+    for g in groups.values():
+        g["class"] = classify_group(g)
+    counts = Counter(g["class"] for g in groups.values())
     return {
         "step": step,
         "seconds": seconds,
@@ -358,6 +414,9 @@ def step_record(step: int, seconds: float, calls: list[dict], kind: str = "binar
         # every case of the reward kind present (0 when absent), so W&B curves have no gaps
         "case_frac": {k: cases.get(k, 0) / n for k in sorted(set(cases) | set(REWARD_CASES[kind]))} if n else {},
         "prompt_ids": ids,
+        "groups": groups,  # {prompt id: {n, cases, reward_min, reward_max, class}}
+        "group_counts": {k: counts.get(k, 0) for k in GROUP_CLASSES},
+        "n_groups": len(groups),
     }
 
 
@@ -391,9 +450,12 @@ def make_step_timer(reward_fn: GrpoReward, guard: dict | None, log_wandb: bool =
                 import wandb
 
                 if wandb.run is not None:  # HF's WandbCallback uses train/global_step as the x-axis
+                    ng = s["n_groups"]
                     wandb.log({"train/global_step": s["step"], "time/step_s": s["seconds"],
                                "time/reward_s": s["reward_seconds"],
-                               **{f"cases/{k}_frac": v for k, v in s["case_frac"].items()}})
+                               **{f"cases/{k}_frac": v for k, v in s["case_frac"].items()},
+                               **({f"groups/{k}_frac": v / ng for k, v in s["group_counts"].items()} |
+                                  {"groups/zero_std_frac": 1 - s["group_counts"]["mixed"] / ng} if ng else {})})
             print(f"step {s['step']}: {s['seconds']:.2f} s (reward {s['reward_seconds']:.2f} s, "
                   f"{s['searches']} searches)", flush=True)
 
@@ -429,7 +491,9 @@ def summarize_timing(steps: list[dict], skip: int, total_steps: int) -> dict:
 
 CKPT_FILES = ("adapter_config.json", "adapter_model.safetensors")
 # Uploaded to the Hub repo root at the end; train_info.json goes last, since it marks a finished run.
-RUN_FILES = ("log_history.json", "timing.json", "run_info.json", "prompt_ids.jsonl", "train_info.json")
+RUN_FILES = ("log_history.json", "timing.json", "run_info.json", "prompt_ids.jsonl", "groups.jsonl",
+             "train_info.json")
+OPTIONAL_RUN_FILES = ("groups.jsonl",)  # absent from runs trained before 2026-12-14 (the LR pilot)
 
 
 def grpo_run_name(reward: str, lr: float, seed: int, pilot: bool = False) -> str:
@@ -496,7 +560,12 @@ def fetch_finished_run(hub_id: str, out: Path, max_steps: int, download=None) ->
         from huggingface_hub import hf_hub_download as download
     out.mkdir(parents=True, exist_ok=True)
     for fn in RUN_FILES:
-        download(hub_id, fn, local_dir=str(out))
+        try:
+            download(hub_id, fn, local_dir=str(out))
+        except Exception as e:  # EntryNotFoundError (huggingface_hub version-specific import path)
+            if fn not in OPTIONAL_RUN_FILES or "EntryNotFound" not in type(e).__name__:
+                raise
+            print(f"{hub_id} has no {fn} (trained before it was logged)", flush=True)
     info = json.loads((out / "train_info.json").read_text())
     if info["n_steps"] != max_steps:
         raise RuntimeError(f"{hub_id} finished at {info['n_steps']} steps, not the requested {max_steps}")
@@ -730,8 +799,9 @@ def main(argv=None) -> dict:
 
     timing = summarize_timing(timer.steps, cfg["timing"]["skip_first"], cfg["grpo"]["steps"])
     timing |= {"reward": args.reward,
-               "steps": [{k: v for k, v in s.items() if k != "prompt_ids"} for s in timer.steps],
-               "reward_calls": [{k: v for k, v in c.items() if k != "prompt_ids"} for c in reward_fn.calls],
+               "steps": [{k: v for k, v in s.items() if k not in ("prompt_ids", "groups")} for s in timer.steps],
+               "reward_calls": [{k: v for k, v in c.items() if k not in ("prompt_ids", "groups")}
+                                for c in reward_fn.calls],
                "model_load_s": load_s, "train_s": train_s, "script_s": time.time() - t_start,
                "resumed_from_step": start_step}
     mem = None
@@ -797,6 +867,9 @@ def main(argv=None) -> dict:
     with open(out / "prompt_ids.jsonl", "w") as f:
         for s in timer.steps:
             f.write(json.dumps({"step": s["step"], "prompt_ids": s["prompt_ids"]}) + "\n")
+    with open(out / "groups.jsonl", "w") as f:  # per step: every group's case counts and class (zero-std breakdown)
+        for s in timer.steps:
+            f.write(json.dumps(_jsonable({"step": s["step"], "groups": s["groups"]})) + "\n")
     (out / "train_info.json").write_text(json.dumps(_jsonable(train_info), indent=2) + "\n")
 
     if wb_run is not None:

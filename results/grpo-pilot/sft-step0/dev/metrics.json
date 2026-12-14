@@ -1,0 +1,109 @@
+{
+  "n_puzzles": 500,
+  "n_model_moves": 638,
+  "first_move_acc": 0.256,
+  "full_solution_acc": 0.112,
+  "illegal_rate": 0.10815047021943573,
+  "unparseable_rate": 0.0,
+  "first_move_illegal_rate": 0.106,
+  "first_move_unparseable_rate": 0.0,
+  "outcomes": {
+    "illegal": 69,
+    "solved": 56,
+    "wrong": 375
+  },
+  "by_band": {
+    "0": {
+      "n": 63,
+      "first_move_acc": 0.4444444444444444,
+      "full_solution_acc": 0.36507936507936506
+    },
+    "1": {
+      "n": 63,
+      "first_move_acc": 0.31746031746031744,
+      "full_solution_acc": 0.15873015873015872
+    },
+    "2": {
+      "n": 63,
+      "first_move_acc": 0.25396825396825395,
+      "full_solution_acc": 0.07936507936507936
+    },
+    "3": {
+      "n": 63,
+      "first_move_acc": 0.19047619047619047,
+      "full_solution_acc": 0.07936507936507936
+    },
+    "4": {
+      "n": 62,
+      "first_move_acc": 0.22580645161290322,
+      "full_solution_acc": 0.06451612903225806
+    },
+    "5": {
+      "n": 62,
+      "first_move_acc": 0.2903225806451613,
+      "full_solution_acc": 0.06451612903225806
+    },
+    "6": {
+      "n": 62,
+      "first_move_acc": 0.20967741935483872,
+      "full_solution_acc": 0.06451612903225806
+    },
+    "7": {
+      "n": 62,
+      "first_move_acc": 0.11290322580645161,
+      "full_solution_acc": 0.016129032258064516
+    }
+  },
+  "by_theme": {
+    "fork": {
+      "n": 72,
+      "first_move_acc": 0.3194444444444444,
+      "full_solution_acc": 0.1388888888888889
+    },
+    "pin": {
+      "n": 24,
+      "first_move_acc": 0.20833333333333334,
+      "full_solution_acc": 0.20833333333333334
+    },
+    "mateIn1": {
+      "n": 38,
+      "first_move_acc": 0.2894736842105263,
+      "full_solution_acc": 0.2894736842105263
+    },
+    "mateIn2": {
+      "n": 59,
+      "first_move_acc": 0.3898305084745763,
+      "full_solution_acc": 0.2033898305084746
+    },
+    "discoveredAttack": {
+      "n": 36,
+      "first_move_acc": 0.25,
+      "full_solution_acc": 0.08333333333333333
+    },
+    "sacrifice": {
+      "n": 35,
+      "first_move_acc": 0.37142857142857144,
+      "full_solution_acc": 0.17142857142857143
+    },
+    "kingsideAttack": {
+      "n": 40,
+      "first_move_acc": 0.3,
+      "full_solution_acc": 0.15
+    },
+    "advancedPawn": {
+      "n": 26,
+      "first_move_acc": 0.2692307692307692,
+      "full_solution_acc": 0.07692307692307693
+    },
+    "defensiveMove": {
+      "n": 41,
+      "first_move_acc": 0.2682926829268293,
+      "full_solution_acc": 0.0
+    },
+    "attraction": {
+      "n": 16,
+      "first_move_acc": 0.375,
+      "full_solution_acc": 0.125
+    }
+  }
+}

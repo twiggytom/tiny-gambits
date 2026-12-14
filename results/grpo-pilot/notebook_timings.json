@@ -1,0 +1,19 @@
+{
+  "setup_seconds": 247.77847838401794,
+  "runs": {
+    "grpo-pilot-binary-lr3e-6-s0": {
+      "train_process_s": 2329.2800402641296,
+      "total_s": 2651.8294937610626
+    },
+    "grpo-pilot-binary-lr1e-5-s0": {
+      "train_process_s": 2150.8524339199066,
+      "total_s": 2468.8165118694305
+    },
+    "grpo-pilot-binary-lr3e-5-s0": {
+      "train_process_s": 2173.6018562316895,
+      "total_s": 2492.129178762436
+    }
+  },
+  "commit": "c0292dc6445f192f555bc08f4a70e661cf66f1f1",
+  "notebook_seconds": 8130.020830869675
+}

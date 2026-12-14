@@ -1,0 +1,9 @@
+{
+  "run_name": "grpo-pilot-binary-lr3e-5-s0",
+  "subfolder": "checkpoints/step-250",
+  "adapter_repo": "twiggytom/tiny-gambits-grpo-pilot-binary-lr3e-5-s0",
+  "adapter_commit": "c3226cb9dc28227e4ec05e1b5bb2f7f526b9258d",
+  "base_model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+  "dtype": "bfloat16",
+  "merge_seconds": 33.37665009498596
+}

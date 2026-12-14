@@ -1,0 +1,27 @@
+{
+  "run_name": "grpo-pilot/grpo-pilot-binary-lr3e-6-s0/step-500",
+  "model": "/content/merged/grpo-pilot-binary-lr3e-6-s0-step500",
+  "backend": "vllm",
+  "dtype": "bfloat16",
+  "gpu": "NVIDIA L4",
+  "split": "dev",
+  "limit": null,
+  "seed": 0,
+  "prompt_version": "v1",
+  "decoding": {
+    "temperature": 0,
+    "max_tokens": 16
+  },
+  "batch_size": 512,
+  "versions": {
+    "python": "3.13.18",
+    "chess": "1.11.2",
+    "pandas": "2.2.3",
+    "transformers": "5.17.0",
+    "torch": "2.14.0",
+    "vllm": "0.33.0",
+    "unsloth": "2026.11.12"
+  },
+  "started_utc": "2026-12-14T00:32:58.007436+00:00",
+  "seconds": 7.487031
+}
