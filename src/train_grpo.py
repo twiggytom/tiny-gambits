@@ -170,9 +170,11 @@ def completion_text(c) -> str:
 # --- per-group outcomes (one group = the 16 completions of one prompt) -----------------------
 
 CORRECT_CASES = ("solution", "checkmate")
+WRONG_CASES = ("incorrect", "engine", "draw")  # legal, not correct: binary "incorrect"; dense "engine" / "draw"
 # all_correct / all_wrong (legal, not correct) / all_illegal (incl. unparseable) are the zero-std groups of the
-# binary reward; zero_std_other = equal rewards from mixed cases (binary01: wrong + illegal; dense: equal engine
-# rewards); mixed = the group has reward variance (the only groups that give a gradient under dapo).
+# binary reward; zero_std_other = equal rewards from mixed cases (binary01: wrong + illegal; dense: e.g. correct
+# + wrong moves the engine also scores 1); mixed = the group has reward variance (the only groups that give a
+# gradient under dapo). Under the dense reward all_wrong needs 16 wrong moves with identical engine rewards.
 GROUP_CLASSES = ("all_correct", "all_wrong", "all_illegal", "zero_std_other", "mixed")
 
 
@@ -210,7 +212,7 @@ def classify_group(g: dict) -> str:
     n, cases = g["n"], g["cases"]
     if sum(cases.get(c, 0) for c in CORRECT_CASES) == n:
         return "all_correct"
-    if cases.get("incorrect", 0) == n:
+    if sum(cases.get(c, 0) for c in WRONG_CASES) == n:
         return "all_wrong"
     if cases.get("illegal", 0) == n:
         return "all_illegal"

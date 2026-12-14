@@ -22,9 +22,17 @@ changing greedy dev accuracy. Two checks:
    groups down into all-correct / all-wrong (legal) / all-illegal per step, and checks the zero-std
    fraction against TRL's logged ``frac_reward_zero_std``.
 
+Dense pilot (2026-12-14): the same analysis for grpo-pilot-dense-lr1e-5-s0 (same seed 0 → same prompt order, so
+the same 4,000 seen positions), written to diagnostics/dense/ (``--out dense``), with ``--compare`` = the binary
+step-500 model for a head-to-head on identical positions. The group breakdown adds binary_zero_std_frac and
+signal_beyond_binary_frac (groups the binary reward would have zeroed but the dense reward gives variance).
+
 Run: python -m src.grpo_diagnostics greedy-pool --config configs/grpo.yaml --model <path|hub id> --label sft --seed 0
      python -m src.grpo_diagnostics analyze --config configs/grpo.yaml --sft sft --grpo grpo-lr1e-5-step500 \
         --train-run grpo-pilot-binary-lr1e-5-s0 [--groups-run grpo-pilot-binary-lr1e-5-s0-groups]
+     python -m src.grpo_diagnostics analyze --config configs/grpo.yaml --sft sft --grpo grpo-dense-lr1e-5-step500 \
+        --train-run grpo-pilot-dense-lr1e-5-s0 --groups-run grpo-pilot-dense-lr1e-5-s0 --out dense \
+        --compare grpo-lr1e-5-step500
 Outputs: {pilot.results_dir}/diagnostics/pool-greedy/{label}/{positions.jsonl, metrics.json, run_info.json};
          {pilot.results_dir}/diagnostics/{summary.json, windows.csv, groups_by_step.csv}.
 """
@@ -46,7 +54,7 @@ from src.grpo_pilot_analyze import mcnemar_exact
 from src.grpo_pool import STATUSES, score_sample
 from src.prompts import PROMPT_VERSION, build_messages
 from src.solution_wp import _git_commit, load_pool, position_id
-from src.train_grpo import GROUP_CLASSES
+from src.train_grpo import CORRECT_CASES, GROUP_CLASSES, WRONG_CASES
 
 SCREEN_BINS = ((1, 3), (4, 7), (8, 11), (12, 15))  # SFT correct samples of 16 in the pool screen
 
@@ -219,16 +227,30 @@ def windows(a: dict, b: dict, seen: dict[str, int], solve: dict[int, float], scr
     return rows
 
 
+def binary_zero_std(g: dict) -> bool:
+    """Would this group have zero reward variance under the binary −1/0/1 reward? (From its cases alone:
+    all correct, all legal-but-wrong, or all illegal.)"""
+    n, cases = g["n"], g["cases"]
+    return any(sum(cases.get(c, 0) for c in kind) == n for kind in (CORRECT_CASES, WRONG_CASES, ("illegal",)))
+
+
 def groups_by_step(groups: list[dict]) -> list[dict]:
-    """Per step: number of groups and the fraction in each class (GROUP_CLASSES), plus zero_std_frac."""
+    """Per step: number of groups and the fraction in each class (GROUP_CLASSES), plus zero_std_frac,
+    binary_zero_std_frac (groups whose cases would give zero variance under the binary reward) and
+    signal_beyond_binary_frac (groups with reward variance that the binary reward would have zeroed: under the
+    dense reward, mostly all-wrong groups whose wrong moves the engine scores differently; 0 for binary)."""
     rows = []
     for rec in sorted(groups, key=lambda r: r["step"]):
-        gs = rec["groups"].values()
+        gs = list(rec["groups"].values())
         n = len(gs)
         c = Counter(g["class"] for g in gs)
+        bz = [binary_zero_std(g) for g in gs]
         rows.append({"step": rec["step"], "n_groups": n} |
                     {f"{k}_frac": (c.get(k, 0) / n if n else None) for k in GROUP_CLASSES} |
-                    {"zero_std_frac": (1 - c.get("mixed", 0) / n) if n else None})
+                    {"zero_std_frac": (1 - c.get("mixed", 0) / n) if n else None,
+                     "binary_zero_std_frac": (sum(bz) / n) if n else None,
+                     "signal_beyond_binary_frac": (sum(z and g["class"] == "mixed" for z, g in zip(bz, gs)) / n)
+                     if n else None})
     return rows
 
 
@@ -270,7 +292,12 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         w.writerows(rows)
 
 
-def analyze(cfg: dict, sft: str, grpo: str, train_run: str, groups_run: str | None, alpha: float) -> dict:
+def analyze(cfg: dict, sft: str, grpo: str, train_run: str, groups_run: str | None, alpha: float,
+            out: str | None = None, compare: str | None = None) -> dict:
+    """``out``: write summary.json / windows.csv / groups_by_step.csv to diagnostics/{out}/ instead of
+    diagnostics/ (pool-greedy results are always read from diagnostics/pool-greedy/). ``compare``: another
+    pool-greedy label (e.g. the binary step-500 model) compared head to head with ``grpo`` on the same
+    seen / unseen positions (only meaningful when both runs used the same prompt order)."""
     root = Path(cfg["pilot"]["results_dir"])
     d = diag_dir(cfg)
     a = {r["id"]: r for r in read_jsonl(d / "pool-greedy" / sft / "positions.jsonl")}
@@ -294,6 +321,13 @@ def analyze(cfg: dict, sft: str, grpo: str, train_run: str, groups_run: str | No
         "pattern": classify_pattern(comp["seen"], comp["unseen"], alpha),
         "by_screen_bin": {"seen": screen_bins(a, b, ids_seen, screen), "unseen": screen_bins(a, b, ids_unseen, screen)},
     }
+    if compare:
+        o = {r["id"]: r for r in read_jsonl(d / "pool-greedy" / compare / "positions.jsonl")}
+        if set(o) != set(a):
+            raise ValueError(f"{compare} covers different positions than {grpo}")
+        summary["vs_compare"] = {
+            "compare": compare, "note": f"sft_* = {compare}, grpo_* = {grpo}; mcnemar only_first = {grpo} only correct",
+            **{k: compare_greedy(o, b, ids) for k, ids in (("all", list(a)), ("seen", ids_seen), ("unseen", ids_unseen))}}
     gsolve, grows = None, []
     if groups_run:
         groups = read_jsonl(root / groups_run / "groups.jsonl")
@@ -310,6 +344,9 @@ def analyze(cfg: dict, sft: str, grpo: str, train_run: str, groups_run: str | No
         }
     win = windows(a, b, seen, train_solve_by_step(root / train_run), screen, groups_solve=gsolve)
     summary["windows"] = win
+    summary["out"] = out
+    if out:
+        d = d / out
     d.mkdir(parents=True, exist_ok=True)
     (d / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     write_csv(d / "windows.csv", win)
@@ -330,6 +367,15 @@ def print_summary(s: dict) -> None:
         print(f"{k:<8} {c['n']:>6} {pct(c['sft_acc'])} {pct(c['grpo_acc'])} {pct(c['delta'])} "
               f"{pct(c['same_output_frac']):>9} {m['only_first']:>5}/{m['only_second']:<5} {m['p']:>8.3g}")
     print("pattern:", s["pattern"]["pattern"])
+    if "vs_compare" in s:
+        v = s["vs_compare"]
+        print(f"\nhead to head: {s['grpo']} vs {v['compare']} (columns SFT = {v['compare']}, GRPO = {s['grpo']})")
+        for k in ("all", "seen", "unseen"):
+            c = v[k]
+            if c["n"]:
+                m = c["mcnemar"]
+                print(f"{k:<8} {c['n']:>6} {pct(c['sft_acc'])} {pct(c['grpo_acc'])} {pct(c['delta'])} "
+                      f"{pct(c['same_output_frac']):>9} {m['only_first']:>5}/{m['only_second']:<5} {m['p']:>8.3g}")
     print("\nper 50-step window (positions trained in it):")
     for w in s["windows"]:
         extra = f" groups-run {pct(w['groups_run_sampled_solve'])}" if "groups_run_sampled_solve" in w else ""
@@ -365,6 +411,8 @@ def parse_args(argv=None):
     a.add_argument("--train-run", required=True, help="Pilot run whose prompt_ids.jsonl defines seen positions")
     a.add_argument("--groups-run", default=None, help="Run with groups.jsonl (zero-std breakdown)")
     a.add_argument("--alpha", type=float, default=None, help="Default: pilot.mcnemar_alpha")
+    a.add_argument("--out", default=None, help="Subdirectory of diagnostics/ for the outputs (e.g. dense)")
+    a.add_argument("--compare", default=None, help="Another pool-greedy label to compare head to head with --grpo")
     return ap.parse_args(argv)
 
 
@@ -374,7 +422,7 @@ def main(argv=None):
         return run_greedy_pool(args)
     cfg = load_config(args.config)
     s = analyze(cfg, args.sft, args.grpo, args.train_run, args.groups_run,
-                args.alpha if args.alpha is not None else cfg["pilot"]["mcnemar_alpha"])
+                args.alpha if args.alpha is not None else cfg["pilot"]["mcnemar_alpha"], args.out, args.compare)
     print_summary(s)
     return s
 

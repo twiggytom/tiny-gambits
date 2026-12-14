@@ -1,0 +1,28 @@
+{
+  "finished_utc": "2026-12-14T05:35:50.754434+00:00",
+  "label": "sft",
+  "model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+  "backend": "vllm",
+  "dtype": "bfloat16",
+  "gpu": "NVIDIA L4",
+  "decoding": {
+    "temperature": 0,
+    "max_tokens": 16,
+    "note": "same backend + params as src.evaluate"
+  },
+  "seed": 0,
+  "n_positions": 16000,
+  "limit": null,
+  "prompt_version": "v1",
+  "seconds": 167.97170329093933,
+  "versions": {
+    "python": "3.13.18",
+    "chess": "1.11.2",
+    "pandas": "2.2.3",
+    "transformers": "5.17.0",
+    "torch": "2.14.0",
+    "vllm": "0.33.0",
+    "unsloth": "2026.11.12"
+  },
+  "git_commit": "2804c34ae759b201f5c39f1eee7df7e2357d505e"
+}

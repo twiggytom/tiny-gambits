@@ -1,0 +1,31 @@
+{
+  "run_name": "grpo-pilot-binary-lr1e-5-s0-groups",
+  "reward": "binary",
+  "lr": 1e-05,
+  "seed": 0,
+  "pilot": true,
+  "max_steps": 500,
+  "n_steps": 500,
+  "resumed_from_step": null,
+  "steps_this_process": 500,
+  "base_model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+  "backend": "unsloth",
+  "dtype": "bfloat16",
+  "gpu": {
+    "name": "NVIDIA L4",
+    "capability": [
+      8,
+      9
+    ]
+  },
+  "hub_repo": null,
+  "checkpoints_on_hub": [],
+  "wandb_run_id": "grpo-pilot-binary-lr1e-5-s0-groups-20261214-054323",
+  "wandb_project": "tiny-gambits",
+  "wandb_entity": "the-twiggy-team",
+  "mean_reward_last_50_logged": 0.3359375,
+  "train_s_this_process": 2070.2466723918915,
+  "step_s_mean": 3.968550706803213,
+  "git_commit": "2804c34ae759b201f5c39f1eee7df7e2357d505e",
+  "finished_utc": "2026-12-14T06:17:54.641019+00:00"
+}

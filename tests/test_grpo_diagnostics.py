@@ -3,6 +3,7 @@ import json
 import chess
 import pytest
 
+from src.train_grpo import classify_group
 from src.grpo_diagnostics import (
     analyze,
     classify_pattern,
@@ -95,9 +96,11 @@ def test_groups_by_step_window_means_and_trl_check():
     rows = groups_by_step(groups)
     assert rows[0]["all_correct_frac"] == 0.5 and rows[0]["mixed_frac"] == 0.5 and rows[0]["zero_std_frac"] == 0.5
     assert rows[1]["zero_std_frac"] == 1.0 and rows[1]["all_illegal_frac"] == 0.5
+    assert rows[0]["binary_zero_std_frac"] == 0.5 and rows[0]["signal_beyond_binary_frac"] == 0.0
     w = window_means(rows, size=2)
     assert w == [{"steps": "1-2", "all_correct_frac": 0.25, "all_wrong_frac": 0.25, "all_illegal_frac": 0.25,
-                  "zero_std_other_frac": 0.0, "mixed_frac": 0.25, "zero_std_frac": 0.75}]
+                  "zero_std_other_frac": 0.0, "mixed_frac": 0.25, "zero_std_frac": 0.75,
+                  "binary_zero_std_frac": 0.75, "signal_beyond_binary_frac": 0.0}]
     lh = [{"step": 1, "frac_reward_zero_std": 0.5}, {"step": 2, "frac_reward_zero_std": 0.875}, {"loss": 1}]
     assert zero_std_vs_trl(rows, lh) == {"steps_compared": 2, "max_abs_diff": pytest.approx(0.125)}
     assert groups_solve_rate(groups) == {"a": 1.0, "b": 0.25}  # first exposure only
@@ -141,6 +144,32 @@ def test_analyze_end_to_end(tmp_path):
     for fn in ("summary.json", "windows.csv", "groups_by_step.csv"):
         assert (res / "diagnostics" / fn).exists()
 
+    d = res / "diagnostics" / "pool-greedy" / "other"
+    d.mkdir(parents=True)
+    d.joinpath("positions.jsonl").write_text("".join(json.dumps(rec(i, "wrong", "w")) + "\n" for i in ids))
+    s2 = analyze(cfg, "sft", "grpo", "train-run", None, 0.05, out="dense", compare="other")
+    assert (res / "diagnostics" / "dense" / "summary.json").exists() and s2["out"] == "dense"
+    v = s2["vs_compare"]
+    assert v["compare"] == "other" and v["seen"]["sft_acc"] == 0 and v["seen"]["grpo_acc"] == 1.0
+    assert v["all"]["mcnemar"]["only_first"] == 2
+
     run.joinpath("prompt_ids.jsonl").write_text(json.dumps({"step": 1, "prompt_ids": ["zz:0"]}) + "\n")
     with pytest.raises(ValueError, match="outside the greedy results"):
         analyze(cfg, "sft", "grpo", "train-run", None, 0.05)
+
+
+def _dense(cases, rmin, rmax, n=16):
+    g = {"n": n, "cases": cases, "reward_min": rmin, "reward_max": rmax}
+    return g | {"class": classify_group(g)}
+
+
+def test_dense_groups_signal_beyond_binary():
+    groups = [{"step": 1, "groups": {
+        "a": _dense({"engine": 16}, -0.8, 0.9),               # all wrong, engine tells them apart: signal binary lacks
+        "b": _dense({"engine": 10, "draw": 6}, 0.2, 0.2),     # all wrong, identical rewards: zero-std all_wrong
+        "c": _dense({"solution": 4, "engine": 12}, 1.0, 1.0),  # correct + wrong scored 1: zero-std, but binary has signal
+        "d": _dense({"solution": 8, "engine": 8}, -0.5, 1.0),  # mixed under both
+    }}]
+    assert [g["class"] for g in groups[0]["groups"].values()] == ["mixed", "all_wrong", "zero_std_other", "mixed"]
+    r = groups_by_step(groups)[0]
+    assert r["zero_std_frac"] == 0.5 and r["binary_zero_std_frac"] == 0.5 and r["signal_beyond_binary_frac"] == 0.25

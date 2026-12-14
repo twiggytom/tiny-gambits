@@ -1,0 +1,10 @@
+{
+  "setup_seconds": 240.97096705436707,
+  "times": {
+    "greedy_sft_s": 429.253933429718,
+    "greedy_grpo_s": 309.3832428455353,
+    "retrain_s": 2217.1947317123413
+  },
+  "commit": "2804c34ae759b201f5c39f1eee7df7e2357d505e",
+  "notebook_seconds": 3200.5425469875336
+}
