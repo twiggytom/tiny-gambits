@@ -291,7 +291,7 @@ def groups_solve_rate(groups: list[dict]) -> dict[str, float]:
 
 # --- 3. sampled moves per group (2026-12-15) -------------------------------------
 
-DISTINCT_BINS = ((1, 1), (2, 3), (4, 8), (9, 16))
+DISTINCT_BINS = ((1, 1), (2, 3), (4, 8), (9, 16), (17, 32))  # 17-32: 32 completions per prompt
 
 
 def group_move_stats(g: dict) -> dict:
@@ -357,7 +357,7 @@ def moves_summary(groups: list[dict], greedy: dict[str, dict[str, str]]) -> dict
     for half, rng in (("steps_1-250", (1, 250)), ("steps_251-500", (251, 500)), ("all", (1, 10**9))):
         sel = [rec for rec in groups if rng[0] <= rec["step"] <= rng[1]]
         per = {}
-        for b in ("all_wrong", "all_wrong_at_floor", "all_illegal", "mixed", "all_correct"):
+        for b in ("all_wrong", "all_wrong_at_floor", "all_illegal", "zero_std_other", "mixed", "all_correct"):
             xs = [(pid, g) for rec in sel for pid, g in rec["groups"].items() if _bucket(g) == b]
             if not xs:
                 continue
@@ -376,11 +376,12 @@ def moves_summary(groups: list[dict], greedy: dict[str, dict[str, str]]) -> dict
     return out
 
 
-def analyze_moves(cfg: dict, runs: list[tuple[str, list[str]]]) -> dict:
-    """``runs``: (run name, greedy labels to compare each group's mode with, e.g. ["sft", "grpo-lr1e-5-step500"])."""
+def analyze_moves(cfg: dict, runs: list[tuple[str, list[str]]], out: str | None = None) -> dict:
+    """``runs``: (run name, greedy labels to compare each group's mode with, e.g. ["sft", "grpo-lr1e-5-step500"]).
+    Writes diagnostics/moves/ (or diagnostics/moves/{out}/)."""
     root = Path(cfg["pilot"]["results_dir"])
     d = diag_dir(cfg)
-    out_dir = d / "moves"
+    out_dir = d / "moves" / out if out else d / "moves"
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = {}
     for run, labels in runs:
@@ -546,6 +547,7 @@ def parse_args(argv=None):
     m.add_argument("--config", default="configs/grpo.yaml")
     m.add_argument("--runs", nargs="+", required=True,
                    help="run[:greedy_label,...], e.g. grpo-pilot-binary-lr1e-5-s0-moves:sft,grpo-lr1e-5-step500")
+    m.add_argument("--out", default=None, help="Subdirectory of diagnostics/moves/ for the outputs")
     return ap.parse_args(argv)
 
 
@@ -556,7 +558,7 @@ def main(argv=None):
     cfg = load_config(args.config)
     if args.cmd == "moves":
         runs = [(r.split(":")[0], [x for x in (r.split(":")[1].split(",") if ":" in r else []) if x]) for r in args.runs]
-        s = analyze_moves(cfg, runs)
+        s = analyze_moves(cfg, runs, args.out)
         print_moves(s)
         return s
     s = analyze(cfg, args.sft, args.grpo, args.train_run, args.groups_run,

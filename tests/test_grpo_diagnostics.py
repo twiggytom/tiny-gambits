@@ -210,5 +210,7 @@ def test_moves_analysis(tmp_path):
     assert allw["one_move_frac"] == 1.0 and allw["mode_is_sft_greedy_frac"] == 1.0 and allw["distinct_hist"] == {1: 1}
     assert s["run"]["summary"]["moves_with_varying_reward"] == 0
     assert (res / "diagnostics" / "moves" / "summary.json").exists() and (res / "diagnostics" / "moves" / "run_windows.csv").exists()
+    analyze_moves({"pilot": {"results_dir": str(res)}}, [("run", [])], out="variant")
+    assert (res / "diagnostics" / "moves" / "variant" / "summary.json").exists()
     with pytest.raises(ValueError, match="no moves"):
         moves_windows([{"step": 1, "groups": {"a": {k: v for k, v in one.items() if k != "moves"}}}], {})

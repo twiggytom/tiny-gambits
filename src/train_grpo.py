@@ -529,6 +529,29 @@ RUN_FILES = ("log_history.json", "timing.json", "run_info.json", "prompt_ids.jso
 OPTIONAL_RUN_FILES = ("groups.jsonl",)  # absent from runs trained before 2026-12-14 (the LR pilot)
 
 
+def apply_overrides(cfg: dict, sampling: dict, *, beta: float | None = None, temperature: float | None = None,
+                    num_generations: int | None = None) -> tuple[dict, dict, dict]:
+    """Ablation overrides of frozen values (2026-12-15 diversity pilots): KL ``beta``, sampling ``temperature``,
+    completions per prompt. Returns new (cfg, sampling, overrides); the inputs are not mutated. With more
+    completions per prompt the prompts per step stay fixed and grad_accum grows (per_device_batch_size fixed)."""
+    cfg = json.loads(json.dumps(cfg))
+    sampling = dict(sampling)
+    ov = {}
+    if beta is not None:
+        cfg["grpo"]["beta"] = ov["beta"] = float(beta)
+    if temperature is not None:
+        sampling["temperature"] = ov["temperature"] = float(temperature)
+    if num_generations is not None:
+        g, t = cfg["grpo"], cfg["train"]
+        total = g["prompts_per_step"] * num_generations
+        if total % t["per_device_batch_size"]:
+            raise ValueError(f"{g['prompts_per_step']} prompts x {num_generations} completions is not a multiple of "
+                             f"per_device_batch_size {t['per_device_batch_size']}")
+        g["num_generations"] = ov["num_generations"] = int(num_generations)
+        t["grad_accum"] = ov["grad_accum"] = total // t["per_device_batch_size"]
+    return cfg, sampling, ov
+
+
 def grpo_run_name(reward: str, lr: float, seed: int, pilot: bool = False) -> str:
     """grpo-pilot-binary-lr1e-5-s0 (pilot) / grpo-dense-lr1e-5-s1 (main): output dir, Hub repo suffix, W&B run."""
     return f"grpo-{'pilot-' if pilot else ''}{reward}-lr{lr_tag(lr)}-s{seed}"
@@ -689,6 +712,11 @@ def parse_args(argv=None):
     ap.add_argument("--nodes", type=int, default=None, help="Override stockfish.live.nodes (smoke tests)")
     ap.add_argument("--engines", type=int, default=None, help="Override reward.engines")
     ap.add_argument("--wandb", action="store_true", help="Log to W&B (needs WANDB_API_KEY)")
+    # Ablations of frozen values (diversity pilots, 2026-12-15); logged as "overrides" in run_info / train_info.
+    ap.add_argument("--beta", type=float, default=None, help="Override grpo.beta (KL coefficient)")
+    ap.add_argument("--temperature", type=float, default=None, help="Override the GRPO sampling temperature")
+    ap.add_argument("--num-generations", type=int, default=None,
+                    help="Override completions per prompt (prompts per step fixed; grad_accum adjusted)")
     args = ap.parse_args(argv)
     if args.offline and (args.hub or args.wandb):
         ap.error("--offline can't be combined with --hub / --wandb")
@@ -704,6 +732,10 @@ def main(argv=None) -> dict:
     t_start = time.time()
     cfg = load_config(args.config)
     sampling = load_config(cfg["sampling_from"])["sampling"]
+    cfg, sampling, overrides = apply_overrides(cfg, sampling, beta=args.beta, temperature=args.temperature,
+                                               num_generations=args.num_generations)
+    if overrides:
+        print(f"Overriding frozen values: {overrides}", flush=True)
     rcfg = load_config(cfg["rewards_config"])
     lr = float(cfg["train"]["lr"]) if args.lr is None else args.lr
     name = args.run_name or grpo_run_name(args.reward, lr, args.seed, args.pilot)
@@ -803,7 +835,8 @@ def main(argv=None) -> dict:
         wb_run = start_wandb_run(name, {
             "reward": args.reward, "lr": lr, "seed": args.seed, "max_steps": args.max_steps, "pilot": args.pilot,
             "model": model_name, "backend": args.backend, "dtype": dtype, "lora": cfg["lora"], "grpo": cfg["grpo"],
-            "train": cfg["train"], "sampling": sampling, "prompt_version": PROMPT_VERSION, "hub_repo": hub_id,
+            "train": cfg["train"], "sampling": sampling, "overrides": overrides, "prompt_version": PROMPT_VERSION,
+            "hub_repo": hub_id,
             "commit": _git_commit(),
         }, resume_id=resume_id)
         if hub_id and wb_run.id != resume_id:  # a new run (fresh start, or the old one couldn't be reopened)
@@ -857,6 +890,7 @@ def main(argv=None) -> dict:
         "prompt_tokens_max": max(n_tok),
         "n_positions": len(rows),
         "config": cfg,
+        "overrides": overrides,
         "sampling": sampling,
         "sampling_seen_by_vllm": guard,
         "grpo_config": _jsonable(gargs.to_dict()),
@@ -875,6 +909,7 @@ def main(argv=None) -> dict:
         "lr": lr,
         "seed": args.seed,
         "pilot": args.pilot,
+        "overrides": overrides,
         "max_steps": args.max_steps,
         "n_steps": n_steps,
         "resumed_from_step": start_step if resume_from else None,

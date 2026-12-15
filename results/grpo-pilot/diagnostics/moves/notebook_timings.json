@@ -1,0 +1,13 @@
+{
+  "setup_seconds": 139.27096891403198,
+  "times": {
+    "grpo-pilot-binary-lr1e-5-s0-moves": 2291.538491487503,
+    "grpo-pilot-dense-lr1e-5-s0-moves": 2662.596784353256
+  },
+  "commit": "73293193bd402943c9990663be07e5829f068a44",
+  "same_prompt_order_as_pilot": {
+    "binary": true,
+    "dense": true
+  },
+  "notebook_seconds": 5094.82651925087
+}

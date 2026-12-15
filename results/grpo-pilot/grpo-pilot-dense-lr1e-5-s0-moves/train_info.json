@@ -1,0 +1,31 @@
+{
+  "run_name": "grpo-pilot-dense-lr1e-5-s0-moves",
+  "reward": "dense",
+  "lr": 1e-05,
+  "seed": 0,
+  "pilot": true,
+  "max_steps": 500,
+  "n_steps": 500,
+  "resumed_from_step": null,
+  "steps_this_process": 500,
+  "base_model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+  "backend": "unsloth",
+  "dtype": "bfloat16",
+  "gpu": {
+    "name": "NVIDIA L4",
+    "capability": [
+      8,
+      9
+    ]
+  },
+  "hub_repo": null,
+  "checkpoints_on_hub": [],
+  "wandb_run_id": "grpo-pilot-dense-lr1e-5-s0-moves-20261215-080845",
+  "wandb_project": "tiny-gambits",
+  "wandb_entity": "the-twiggy-team",
+  "mean_reward_last_50_logged": -0.06765281185507774,
+  "train_s_this_process": 2578.178824186325,
+  "step_s_mean": 5.092886367813253,
+  "git_commit": "73293193bd402943c9990663be07e5829f068a44",
+  "finished_utc": "2026-12-15T08:51:44.684201+00:00"
+}

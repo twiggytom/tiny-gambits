@@ -1,0 +1,11 @@
+{
+  "n": 50,
+  "mismatches": [],
+  "n_other_field_diffs": 0,
+  "bench_signature": "2497913",
+  "expected_bench_signature": "2497913",
+  "bench_ok": true,
+  "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+  "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz"
+}
+OK: 50/50 positions identical (W/D/L, wp)

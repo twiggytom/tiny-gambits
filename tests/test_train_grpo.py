@@ -451,3 +451,35 @@ def test_group_outcomes_log_moves_and_merge():
     c = group_outcomes(["p"], [0.5], ["engine"], ["d1d7"])
     assert merge_group_outcomes([a, c])["p"]["moves"]["d1d7"]["varies"] is True
     assert "moves" not in group_outcomes(["p"], [0.0], ["incorrect"])["p"]
+
+
+def test_apply_overrides():
+    from src.train_grpo import apply_overrides, grpo_kwargs
+
+    cfg = {"grpo": {"beta": 0.0, "prompts_per_step": 8, "num_generations": 16, "max_prompt_length": 256,
+                    "num_iterations": 1, "loss_type": "dapo"},
+           "train": {"per_device_batch_size": 32, "grad_accum": 4}}
+    sampling = {"temperature": 1.0}
+    c, s, ov = apply_overrides(cfg, sampling)
+    assert ov == {} and c == cfg and s == sampling
+    c, s, ov = apply_overrides(cfg, sampling, beta=0.04, temperature=1.2, num_generations=32)
+    assert ov == {"beta": 0.04, "temperature": 1.2, "num_generations": 32, "grad_accum": 8}
+    assert c["grpo"]["beta"] == 0.04 and c["grpo"]["num_generations"] == 32 and c["train"]["grad_accum"] == 8
+    assert s["temperature"] == 1.2 and c["grpo"]["prompts_per_step"] == 8
+    assert cfg["grpo"]["beta"] == 0.0 and cfg["train"]["grad_accum"] == 4 and sampling["temperature"] == 1.0  # not mutated
+    with pytest.raises(ValueError, match="multiple"):
+        apply_overrides(cfg, sampling, num_generations=6)
+
+
+def test_overrides_reach_grpo_config():
+    import yaml
+
+    from src.train_grpo import apply_overrides, grpo_kwargs
+
+    cfg = yaml.safe_load(open("configs/grpo.yaml"))
+    sampling = yaml.safe_load(open(cfg["sampling_from"]))["sampling"]
+    c, s, _ = apply_overrides(cfg, sampling, beta=0.04, temperature=1.2, num_generations=32)
+    kw = grpo_kwargs(c, s, seed=0, dtype="bfloat16", backend="unsloth", max_steps=500, out_dir="/tmp/x",
+                     report_to="none", top_k_off=-1)
+    assert kw["beta"] == 0.04 and kw["temperature"] == 1.2 and kw["num_generations"] == 32
+    assert kw["per_device_train_batch_size"] * kw["gradient_accumulation_steps"] == 8 * 32
