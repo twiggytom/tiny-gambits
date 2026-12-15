@@ -173,3 +173,42 @@ def test_dense_groups_signal_beyond_binary():
     assert [g["class"] for g in groups[0]["groups"].values()] == ["mixed", "all_wrong", "zero_std_other", "mixed"]
     r = groups_by_step(groups)[0]
     assert r["zero_std_frac"] == 0.5 and r["binary_zero_std_frac"] == 0.5 and r["signal_beyond_binary_frac"] == 0.25
+
+
+def _mg(moves, cls, rmin, rmax):
+    n = sum(m["n"] for m in moves.values())
+    cases = {}
+    for m in moves.values():
+        cases[m["case"]] = cases.get(m["case"], 0) + m["n"]
+    return {"n": n, "cases": cases, "reward_min": rmin, "reward_max": rmax, "class": cls, "moves": moves}
+
+
+def test_moves_analysis(tmp_path):
+    from src.grpo_diagnostics import analyze_moves, group_move_stats, moves_windows
+
+    one = _mg({"d1d7": {"n": 16, "case": "engine", "reward": -1.0}}, "all_wrong", -1.0, -1.0)
+    many = _mg({f"m{k}": {"n": 2, "case": "incorrect", "reward": 0.0} for k in range(8)}, "all_wrong", 0.0, 0.0)
+    mixed = _mg({"d1d8": {"n": 4, "case": "solution", "reward": 1.0},
+                 "d1d7": {"n": 12, "case": "incorrect", "reward": 0.0}}, "mixed", 0.0, 1.0)
+    st = group_move_stats(one)
+    assert st["distinct"] == 1 and st["mode"] == "d1d7" and st["mode_share"] == 1.0
+    assert group_move_stats(mixed)["mode"] == "d1d7" and group_move_stats(mixed)["mode_share"] == 0.75
+    groups = [{"step": 1, "groups": {"a": one, "b": many}}, {"step": 2, "groups": {"c": mixed}}]
+    rows = {r["bucket"]: r for r in moves_windows(groups, {"sft": {"a": "d1d7", "b": "zz"}}, size=50)}
+    assert rows["all_wrong_at_floor"]["distinct_1_frac"] == 1.0 and rows["all_wrong_at_floor"]["mode_is_sft_greedy_frac"] == 1.0
+    assert rows["all_wrong"]["mean_distinct"] == 8 and rows["all_wrong"]["distinct_4-8_frac"] == 1.0
+    assert rows["all_wrong"]["mode_is_sft_greedy_frac"] == 0.0 and rows["mixed"]["mode_is_sft_greedy_frac"] is None
+
+    res = tmp_path / "res"
+    (res / "run").mkdir(parents=True)
+    (res / "run" / "groups.jsonl").write_text("".join(json.dumps(g) + "\n" for g in groups))
+    d = res / "diagnostics" / "pool-greedy" / "sft"
+    d.mkdir(parents=True)
+    d.joinpath("positions.jsonl").write_text(json.dumps({"id": "a", "output": " D1D7"}) + "\n")
+    s = analyze_moves({"pilot": {"results_dir": str(res)}}, [("run", ["sft"])])
+    allw = s["run"]["summary"]["all"]["all_wrong_at_floor"]
+    assert allw["one_move_frac"] == 1.0 and allw["mode_is_sft_greedy_frac"] == 1.0 and allw["distinct_hist"] == {1: 1}
+    assert s["run"]["summary"]["moves_with_varying_reward"] == 0
+    assert (res / "diagnostics" / "moves" / "summary.json").exists() and (res / "diagnostics" / "moves" / "run_windows.csv").exists()
+    with pytest.raises(ValueError, match="no moves"):
+        moves_windows([{"step": 1, "groups": {"a": {k: v for k, v in one.items() if k != "moves"}}}], {})

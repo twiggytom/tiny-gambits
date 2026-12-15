@@ -1,0 +1,9 @@
+{
+  "run_name": "grpo-pilot-dense-lr1e-5-s0",
+  "subfolder": "checkpoints/step-250",
+  "adapter_repo": "twiggytom/tiny-gambits-grpo-pilot-dense-lr1e-5-s0",
+  "adapter_commit": "6e7e8425c57b677f203bf5593bb316204bdb5ec1",
+  "base_model": "twiggytom/tiny-gambits-sft-150k-lr2e-4-merged-bf16",
+  "dtype": "bfloat16",
+  "merge_seconds": 35.7366726398468
+}

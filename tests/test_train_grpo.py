@@ -435,3 +435,19 @@ def test_engine_pool_matches_single_evaluator():
     with StockfishEvaluator(settings) as ev:
         want = {k: ev.win_prob(chess.Board(k[0]), chess.Move.from_uci(k[1])) for k in keys}
     assert got == want
+
+
+def test_group_outcomes_log_moves_and_merge():
+    from src.train_grpo import group_outcomes, merge_group_outcomes, move_key
+
+    assert move_key("  E2E4 \n") == "e2e4" and len(move_key("x" * 100)) == 32
+    a = group_outcomes(["p", "p", "q"], [0.0, 0.0, -1.0], ["incorrect", "incorrect", "illegal"], ["d1d7", " d1d7", "a8a1"])
+    assert a["p"]["moves"] == {"d1d7": {"n": 2, "case": "incorrect", "reward": 0.0}}
+    b = group_outcomes(["p", "p"], [1.0, 0.0], ["solution", "incorrect"], ["d1d8", "d1d7"])
+    m = merge_group_outcomes([a, b])
+    assert m["p"]["moves"] == {"d1d7": {"n": 3, "case": "incorrect", "reward": 0.0},
+                               "d1d8": {"n": 1, "case": "solution", "reward": 1.0}}
+    assert a["p"]["moves"]["d1d7"]["n"] == 2  # inputs not mutated
+    c = group_outcomes(["p"], [0.5], ["engine"], ["d1d7"])
+    assert merge_group_outcomes([a, c])["p"]["moves"]["d1d7"]["varies"] is True
+    assert "moves" not in group_outcomes(["p"], [0.0], ["incorrect"])["p"]

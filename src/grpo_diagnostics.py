@@ -27,12 +27,19 @@ the same 4,000 seen positions), written to diagnostics/dense/ (``--out dense``),
 step-500 model for a head-to-head on identical positions. The group breakdown adds binary_zero_std_frac and
 signal_beyond_binary_frac (groups the binary reward would have zeroed but the dense reward gives variance).
 
+Moves (2026-12-15): ``moves`` reads groups.jsonl from runs that logged the sampled moves (train_grpo since
+2026-12-15) and answers whether the all-wrong groups are one wrong move sampled 16 times or many different
+wrong moves: distinct moves per group, the most frequent move's share, and whether it equals a greedy model's
+output on that position (SFT, the pilot's step-500 model) → diagnostics/moves/.
+
 Run: python -m src.grpo_diagnostics greedy-pool --config configs/grpo.yaml --model <path|hub id> --label sft --seed 0
      python -m src.grpo_diagnostics analyze --config configs/grpo.yaml --sft sft --grpo grpo-lr1e-5-step500 \
         --train-run grpo-pilot-binary-lr1e-5-s0 [--groups-run grpo-pilot-binary-lr1e-5-s0-groups]
      python -m src.grpo_diagnostics analyze --config configs/grpo.yaml --sft sft --grpo grpo-dense-lr1e-5-step500 \
         --train-run grpo-pilot-dense-lr1e-5-s0 --groups-run grpo-pilot-dense-lr1e-5-s0 --out dense \
         --compare grpo-lr1e-5-step500
+     python -m src.grpo_diagnostics moves --config configs/grpo.yaml \
+        --runs grpo-pilot-binary-lr1e-5-s0-moves:sft,grpo-lr1e-5-step500 grpo-pilot-dense-lr1e-5-s0-moves:sft,grpo-dense-lr1e-5-step500
 Outputs: {pilot.results_dir}/diagnostics/pool-greedy/{label}/{positions.jsonl, metrics.json, run_info.json};
          {pilot.results_dir}/diagnostics/{summary.json, windows.csv, groups_by_step.csv}.
 """
@@ -54,7 +61,7 @@ from src.grpo_pilot_analyze import mcnemar_exact
 from src.grpo_pool import STATUSES, score_sample
 from src.prompts import PROMPT_VERSION, build_messages
 from src.solution_wp import _git_commit, load_pool, position_id
-from src.train_grpo import CORRECT_CASES, GROUP_CLASSES, WRONG_CASES
+from src.train_grpo import CORRECT_CASES, GROUP_CLASSES, WRONG_CASES, move_key
 
 SCREEN_BINS = ((1, 3), (4, 7), (8, 11), (12, 15))  # SFT correct samples of 16 in the pool screen
 
@@ -282,6 +289,128 @@ def groups_solve_rate(groups: list[dict]) -> dict[str, float]:
     return out
 
 
+# --- 3. sampled moves per group (2026-12-15) -------------------------------------
+
+DISTINCT_BINS = ((1, 1), (2, 3), (4, 8), (9, 16))
+
+
+def group_move_stats(g: dict) -> dict:
+    """Distinct sampled moves in one group, the most frequent one (ties: alphabetical last) and its share."""
+    moves = g["moves"]
+    mode, m = max(moves.items(), key=lambda kv: (kv[1]["n"], kv[0]))
+    out = {"distinct": len(moves), "mode": mode, "mode_n": m["n"], "mode_share": m["n"] / g["n"],
+           "mode_case": m["case"], "varies": any(x.get("varies") for x in moves.values())}
+    return out
+
+
+def _bucket(g: dict) -> str:
+    """Group class, with dense all-wrong groups split by whether every move scored the floor (−1)."""
+    if g["class"] == "all_wrong" and g["reward_min"] == -1:
+        return "all_wrong_at_floor"
+    return g["class"]
+
+
+def moves_windows(groups: list[dict], greedy: dict[str, dict[str, str]], size: int = 50) -> list[dict]:
+    """Per window of steps and per bucket (class; all_wrong_at_floor = all-wrong groups at reward −1, i.e. the
+    dense reward's full blunders; under binary every all-wrong group scores 0): group count, mean distinct moves,
+    the distinct-move histogram (DISTINCT_BINS), the mode's mean share, and how often the mode equals each greedy
+    model's output on that position."""
+    if not groups:
+        return []
+    acc: dict[tuple, list] = {}
+    for rec in groups:
+        w = (rec["step"] - 1) // size
+        for pid, g in rec["groups"].items():
+            if "moves" not in g:
+                raise ValueError("groups.jsonl has no moves: train_grpo logs them since 2026-12-15")
+            x = group_move_stats(g)
+            for lbl, gr in greedy.items():
+                x[f"mode_is_{lbl}"] = (gr[pid] == x["mode"]) if pid in gr else None
+            acc.setdefault((w, _bucket(g)), []).append(x)
+    rows = []
+    for (w, b), xs in sorted(acc.items()):
+        n = len(xs)
+        row = {"steps": f"{w * size + 1}-{(w + 1) * size}", "bucket": b, "n_groups": n,
+               "mean_distinct": sum(x["distinct"] for x in xs) / n,
+               "mean_mode_share": sum(x["mode_share"] for x in xs) / n}
+        for lo, hi in DISTINCT_BINS:
+            row[f"distinct_{lo}-{hi}_frac" if lo != hi else f"distinct_{lo}_frac"] = (
+                sum(lo <= x["distinct"] <= hi for x in xs) / n)
+        for lbl in greedy:
+            vals = [x[f"mode_is_{lbl}"] for x in xs if x.get(f"mode_is_{lbl}") is not None]
+            row[f"mode_is_{lbl}_greedy_frac"] = sum(vals) / len(vals) if vals else None
+        rows.append(row)
+    return rows
+
+
+def distinct_histogram(groups: list[dict], bucket: str, steps: tuple[int, int] = (1, 10**9)) -> dict[int, int]:
+    h = Counter()
+    for rec in groups:
+        if steps[0] <= rec["step"] <= steps[1]:
+            h.update(len(g["moves"]) for g in rec["groups"].values() if _bucket(g) == bucket)
+    return dict(sorted(h.items()))
+
+
+def moves_summary(groups: list[dict], greedy: dict[str, dict[str, str]]) -> dict:
+    """Run-level answer: in all-wrong groups, is it one wrong move 16 times or many different ones?"""
+    out = {}
+    for half, rng in (("steps_1-250", (1, 250)), ("steps_251-500", (251, 500)), ("all", (1, 10**9))):
+        sel = [rec for rec in groups if rng[0] <= rec["step"] <= rng[1]]
+        per = {}
+        for b in ("all_wrong", "all_wrong_at_floor", "all_illegal", "mixed", "all_correct"):
+            xs = [(pid, g) for rec in sel for pid, g in rec["groups"].items() if _bucket(g) == b]
+            if not xs:
+                continue
+            st = [group_move_stats(g) for _, g in xs]
+            n = len(st)
+            d = {"n_groups": n, "mean_distinct": sum(x["distinct"] for x in st) / n,
+                 "one_move_frac": sum(x["distinct"] == 1 for x in st) / n,
+                 "mean_mode_share": sum(x["mode_share"] for x in st) / n,
+                 "distinct_hist": distinct_histogram(sel, b)}
+            for lbl, gr in greedy.items():
+                v = [gr[pid] == group_move_stats(g)["mode"] for pid, g in xs if pid in gr]
+                d[f"mode_is_{lbl}_greedy_frac"] = sum(v) / len(v) if v else None
+            per[b] = d
+        out[half] = per
+    out["moves_with_varying_reward"] = sum(group_move_stats(g)["varies"] for rec in groups for g in rec["groups"].values())
+    return out
+
+
+def analyze_moves(cfg: dict, runs: list[tuple[str, list[str]]]) -> dict:
+    """``runs``: (run name, greedy labels to compare each group's mode with, e.g. ["sft", "grpo-lr1e-5-step500"])."""
+    root = Path(cfg["pilot"]["results_dir"])
+    d = diag_dir(cfg)
+    out_dir = d / "moves"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary = {}
+    for run, labels in runs:
+        groups = read_jsonl(root / run / "groups.jsonl")
+        greedy = {lbl: {r["id"]: move_key(r["output"]) for r in read_jsonl(d / "pool-greedy" / lbl / "positions.jsonl")}
+                  for lbl in labels}
+        rows = moves_windows(groups, greedy)
+        write_csv(out_dir / f"{run}_windows.csv", rows)
+        grows = groups_by_step(groups)
+        summary[run] = {"greedy_labels": labels, "summary": moves_summary(groups, greedy),
+                        "class_windows": window_means(grows), "windows": rows}
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary
+
+
+def print_moves(s: dict) -> None:
+    for run, r in s.items():
+        print(f"\n== {run}")
+        for half, per in r["summary"].items():
+            if not isinstance(per, dict):
+                continue
+            print(f"  {half}:")
+            for b, x in per.items():
+                extra = " ".join(f"mode=={k[8:-12]} {100 * v:.0f}%" for k, v in x.items()
+                                 if k.startswith("mode_is_") and v is not None)
+                print(f"    {b:<19} n {x['n_groups']:>5}  distinct {x['mean_distinct']:.2f}  one move "
+                      f"{100 * x['one_move_frac']:5.1f}%  mode share {100 * x['mean_mode_share']:5.1f}%  {extra}")
+        print("  moves whose reward varied (should be 0):", r["summary"]["moves_with_varying_reward"])
+
+
 def write_csv(path: Path, rows: list[dict]) -> None:
     if not rows:
         return
@@ -413,6 +542,10 @@ def parse_args(argv=None):
     a.add_argument("--alpha", type=float, default=None, help="Default: pilot.mcnemar_alpha")
     a.add_argument("--out", default=None, help="Subdirectory of diagnostics/ for the outputs (e.g. dense)")
     a.add_argument("--compare", default=None, help="Another pool-greedy label to compare head to head with --grpo")
+    m = sub.add_parser("moves", help="Sampled moves per group: one wrong move 16 times, or many different ones?")
+    m.add_argument("--config", default="configs/grpo.yaml")
+    m.add_argument("--runs", nargs="+", required=True,
+                   help="run[:greedy_label,...], e.g. grpo-pilot-binary-lr1e-5-s0-moves:sft,grpo-lr1e-5-step500")
     return ap.parse_args(argv)
 
 
@@ -421,6 +554,11 @@ def main(argv=None):
     if args.cmd == "greedy-pool":
         return run_greedy_pool(args)
     cfg = load_config(args.config)
+    if args.cmd == "moves":
+        runs = [(r.split(":")[0], [x for x in (r.split(":")[1].split(",") if ":" in r else []) if x]) for r in args.runs]
+        s = analyze_moves(cfg, runs)
+        print_moves(s)
+        return s
     s = analyze(cfg, args.sft, args.grpo, args.train_run, args.groups_run,
                 args.alpha if args.alpha is not None else cfg["pilot"]["mcnemar_alpha"], args.out, args.compare)
     print_summary(s)

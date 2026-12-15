@@ -29,7 +29,8 @@ Run (Colab L4), pilot: python -m src.train_grpo --config configs/grpo.yaml --rew
          --max-steps 500 --seed 0 --pilot --hub --wandb --resume auto
      timing test:  python -m src.train_grpo --config configs/grpo.yaml --reward dense --max-steps 20 --seed 1 --out <dir>
 Writes ``train_info.json``, ``timing.json``, ``log_history.json``, ``run_info.json``, ``prompt_ids.jsonl``,
-``groups.jsonl`` (per step and prompt: the 16 completions' reward cases and the group's class: all_correct /
+``groups.jsonl`` (per step and prompt: the 16 completions' reward cases, the sampled moves with counts and rewards
+(``moves``, since 2026-12-15) and the group's class: all_correct /
 all_wrong / all_illegal / zero_std_other / mixed; added 2026-12-14, so the pilot runs don't have it) into ``--out`` (default ``outputs/{run}``); trainer checkpoints go to ``{out}/trainer/``.
 """
 
@@ -178,14 +179,37 @@ WRONG_CASES = ("incorrect", "engine", "draw")  # legal, not correct: binary "inc
 GROUP_CLASSES = ("all_correct", "all_wrong", "all_illegal", "zero_std_other", "mixed")
 
 
-def group_outcomes(ids, rewards, cases) -> dict[str, dict]:
-    """Per prompt id (insertion order): completion count, case counts and reward range."""
+MOVE_KEY_CHARS = 32
+
+
+def move_key(text: str) -> str:
+    """A completion's sampled move as logged in groups.jsonl: the stripped, lowercased output (what the reward
+    parses), cut to MOVE_KEY_CHARS. Legal moves are their UCI string; illegal / unparseable outputs keep their text."""
+    return text.strip().lower()[:MOVE_KEY_CHARS]
+
+
+def _add_move(moves: dict, key: str, n: int, case: str, reward: float) -> None:
+    m = moves.get(key)
+    if m is None:
+        moves[key] = {"n": n, "case": case, "reward": reward}
+        return
+    m["n"] += n
+    if m["reward"] != reward or m["case"] != case:  # the same text should always score the same
+        m["varies"] = True
+
+
+def group_outcomes(ids, rewards, cases, texts=None) -> dict[str, dict]:
+    """Per prompt id (insertion order): completion count, case counts and reward range; with ``texts`` also
+    ``moves`` = {move_key: {n, case, reward}} (which moves were sampled, how often, and what each scored)."""
     out: dict[str, dict] = {}
-    for i, r, c in zip(ids, rewards, cases, strict=True):
+    texts = texts if texts is not None else [None] * len(ids)
+    for i, r, c, t in zip(ids, rewards, cases, texts, strict=True):
         g = out.setdefault(i, {"n": 0, "cases": {}, "reward_min": r, "reward_max": r})
         g["n"] += 1
         g["cases"][c] = g["cases"].get(c, 0) + 1
         g["reward_min"], g["reward_max"] = min(g["reward_min"], r), max(g["reward_max"], r)
+        if t is not None:
+            _add_move(g.setdefault("moves", {}), move_key(t), 1, c, r)
     return out
 
 
@@ -197,12 +221,18 @@ def merge_group_outcomes(parts: list[dict[str, dict]]) -> dict[str, dict]:
             if i not in out:
                 out[i] = {"n": g["n"], "cases": dict(g["cases"]), "reward_min": g["reward_min"],
                           "reward_max": g["reward_max"]}
+                if "moves" in g:
+                    out[i]["moves"] = {k: dict(m) for k, m in g["moves"].items()}
                 continue
             o = out[i]
             o["n"] += g["n"]
             for c, k in g["cases"].items():
                 o["cases"][c] = o["cases"].get(c, 0) + k
             o["reward_min"], o["reward_max"] = min(o["reward_min"], g["reward_min"]), max(o["reward_max"], g["reward_max"])
+            for k, m in g.get("moves", {}).items():
+                _add_move(o.setdefault("moves", {}), k, m["n"], m["case"], m["reward"])
+                if m.get("varies"):
+                    o["moves"][k]["varies"] = True
     return out
 
 
@@ -252,7 +282,8 @@ class GrpoReward:
         ids = kwargs.get("id")
         self.calls.append({
             "prompt_ids": list(dict.fromkeys(ids)) if ids is not None else None,  # distinct, in order
-            "groups": group_outcomes(ids, rewards, [d["case"] for _, d in res]) if ids is not None else None,
+            "groups": (group_outcomes(ids, rewards, [d["case"] for _, d in res], [t for t, *_ in items])
+                       if ids is not None else None),
             "seconds": time.perf_counter() - t0,
             "n_completions": len(items),
             "n_searches": n_search,
@@ -416,7 +447,7 @@ def step_record(step: int, seconds: float, calls: list[dict], kind: str = "binar
         # every case of the reward kind present (0 when absent), so W&B curves have no gaps
         "case_frac": {k: cases.get(k, 0) / n for k in sorted(set(cases) | set(REWARD_CASES[kind]))} if n else {},
         "prompt_ids": ids,
-        "groups": groups,  # {prompt id: {n, cases, reward_min, reward_max, class}}
+        "groups": groups,  # {prompt id: {n, cases, reward_min, reward_max, moves, class}}
         "group_counts": {k: counts.get(k, 0) for k in GROUP_CLASSES},
         "n_groups": len(groups),
     }
