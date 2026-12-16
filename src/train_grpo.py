@@ -71,7 +71,7 @@ SAMPLING_KEYS = ("temperature", "top_p", "top_k", "min_p", "repetition_penalty",
                  "presence_penalty", "frequency_penalty", "max_tokens")
 # GRPOConfig fields that must exist in the installed TRL (else the frozen settings can't be applied).
 REQUIRED_GRPO_ARGS = ("num_generations", "max_completion_length", "temperature", "top_p", "top_k", "min_p",
-                      "repetition_penalty", "generation_kwargs", "beta", "num_iterations", "use_vllm",
+                      "repetition_penalty", "generation_kwargs", "beta", "entropy_coef", "num_iterations", "use_vllm",
                       "loss_type", "lr_scheduler_type", "warmup_steps", "save_steps", "push_to_hub",
                       "hub_model_id", "hub_strategy", "hub_private_repo")
 
@@ -381,6 +381,7 @@ def grpo_kwargs(cfg: dict, sampling: dict, *, seed: int, dtype: str, backend: st
         generation_kwargs={"presence_penalty": sampling["presence_penalty"],
                            "frequency_penalty": sampling["frequency_penalty"]},
         beta=g["beta"],
+        entropy_coef=g.get("entropy_coef", 0.0),  # entropy bonus (TRL 1.15; Unsloth supports a fixed coefficient)
         num_iterations=g["num_iterations"],
         use_vllm=backend == "unsloth",
         bf16=dtype == "bfloat16",
@@ -530,9 +531,9 @@ OPTIONAL_RUN_FILES = ("groups.jsonl",)  # absent from runs trained before 2026-1
 
 
 def apply_overrides(cfg: dict, sampling: dict, *, beta: float | None = None, temperature: float | None = None,
-                    num_generations: int | None = None) -> tuple[dict, dict, dict]:
-    """Ablation overrides of frozen values (2026-12-15 diversity pilots): KL ``beta``, sampling ``temperature``,
-    completions per prompt. Returns new (cfg, sampling, overrides); the inputs are not mutated. With more
+                    num_generations: int | None = None, entropy_coef: float | None = None) -> tuple[dict, dict, dict]:
+    """Ablation overrides of frozen values (2026-12-15/16 diversity pilots): KL ``beta``, sampling ``temperature``,
+    completions per prompt, entropy bonus ``entropy_coef``. Returns new (cfg, sampling, overrides); the inputs are not mutated. With more
     completions per prompt the prompts per step stay fixed and grad_accum grows (per_device_batch_size fixed)."""
     cfg = json.loads(json.dumps(cfg))
     sampling = dict(sampling)
@@ -541,6 +542,8 @@ def apply_overrides(cfg: dict, sampling: dict, *, beta: float | None = None, tem
         cfg["grpo"]["beta"] = ov["beta"] = float(beta)
     if temperature is not None:
         sampling["temperature"] = ov["temperature"] = float(temperature)
+    if entropy_coef is not None:
+        cfg["grpo"]["entropy_coef"] = ov["entropy_coef"] = float(entropy_coef)
     if num_generations is not None:
         g, t = cfg["grpo"], cfg["train"]
         total = g["prompts_per_step"] * num_generations
@@ -550,6 +553,18 @@ def apply_overrides(cfg: dict, sampling: dict, *, beta: float | None = None, tem
         g["num_generations"] = ov["num_generations"] = int(num_generations)
         t["grad_accum"] = ov["grad_accum"] = total // t["per_device_batch_size"]
     return cfg, sampling, ov
+
+
+OVERRIDE_TO_GRPO_ARG = {"beta": "beta", "temperature": "temperature", "num_generations": "num_generations",
+                        "entropy_coef": "entropy_coef", "grad_accum": "gradient_accumulation_steps"}
+
+
+def check_overrides_applied(overrides: dict, gargs) -> None:
+    """Fail if an override didn't reach the GRPOConfig (e.g. a renamed or dropped TRL argument)."""
+    bad = {k: (v, getattr(gargs, OVERRIDE_TO_GRPO_ARG[k], None)) for k, v in overrides.items()
+           if not math.isclose(float(getattr(gargs, OVERRIDE_TO_GRPO_ARG[k], float("nan"))), float(v))}
+    if bad:
+        raise RuntimeError(f"Overrides not applied to GRPOConfig (wanted, got): {bad}")
 
 
 def grpo_run_name(reward: str, lr: float, seed: int, pilot: bool = False) -> str:
@@ -715,6 +730,7 @@ def parse_args(argv=None):
     # Ablations of frozen values (diversity pilots, 2026-12-15); logged as "overrides" in run_info / train_info.
     ap.add_argument("--beta", type=float, default=None, help="Override grpo.beta (KL coefficient)")
     ap.add_argument("--temperature", type=float, default=None, help="Override the GRPO sampling temperature")
+    ap.add_argument("--entropy-coef", type=float, default=None, help="Override grpo.entropy_coef (entropy bonus)")
     ap.add_argument("--num-generations", type=int, default=None,
                     help="Override completions per prompt (prompts per step fixed; grad_accum adjusted)")
     args = ap.parse_args(argv)
@@ -733,7 +749,7 @@ def main(argv=None) -> dict:
     cfg = load_config(args.config)
     sampling = load_config(cfg["sampling_from"])["sampling"]
     cfg, sampling, overrides = apply_overrides(cfg, sampling, beta=args.beta, temperature=args.temperature,
-                                               num_generations=args.num_generations)
+                                               num_generations=args.num_generations, entropy_coef=args.entropy_coef)
     if overrides:
         print(f"Overriding frozen values: {overrides}", flush=True)
     rcfg = load_config(cfg["rewards_config"])
@@ -828,6 +844,7 @@ def main(argv=None) -> dict:
     if dropped:
         print(f"GRPOConfig in this TRL has no {dropped}; not set", flush=True)
     gargs = GRPOConfig(**kw)
+    check_overrides_applied(overrides, gargs)
 
     wb_run = None
     if args.wandb:

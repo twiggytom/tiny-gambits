@@ -1,0 +1,12 @@
+{
+  "variant": "g32",
+  "setup_seconds": 249.7218849658966,
+  "times": {
+    "train_process_s": 3930.281213283539,
+    "greedy_pool_s": 242.42538785934448,
+    "total_s": 4474.615476846695
+  },
+  "commit": "30d0b18d6484e8c44f70280f51d632f60309cdf7",
+  "same_prompt_order_as_binary": true,
+  "notebook_seconds_so_far": 13587.332814216614
+}

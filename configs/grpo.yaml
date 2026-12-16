@@ -34,6 +34,7 @@ grpo:
   num_generations: 16         # PLAN: completions per prompt
   max_prompt_length: 256      # prompts are ~110 tokens; the script fails if any is longer
   beta: 0.0                   # KL coefficient: 0, no reference model (decided 2026-12-12)
+  entropy_coef: 0.0           # entropy bonus: off (TRL default, now set explicitly; ablated by --entropy-coef, 2026-12-16)
   num_iterations: 1           # mu = 1, FROZEN 2026-12-13: one optimizer step per generation batch (on-policy)
   loss_type: dapo             # FROZEN 2026-12-13 (TRL 1.15's default, now set explicitly)
 

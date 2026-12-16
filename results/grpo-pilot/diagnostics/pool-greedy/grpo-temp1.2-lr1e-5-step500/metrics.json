@@ -1,0 +1,65 @@
+{
+  "n": 16000,
+  "correct_rate": 0.446375,
+  "wrong_rate": 0.466875,
+  "illegal_rate": 0.08675,
+  "unparseable_rate": 0.0,
+  "by_band": {
+    "0": {
+      "n": 2000,
+      "correct_rate": 0.5855,
+      "wrong_rate": 0.351,
+      "illegal_rate": 0.0635,
+      "unparseable_rate": 0.0
+    },
+    "1": {
+      "n": 2000,
+      "correct_rate": 0.4925,
+      "wrong_rate": 0.4345,
+      "illegal_rate": 0.073,
+      "unparseable_rate": 0.0
+    },
+    "2": {
+      "n": 2000,
+      "correct_rate": 0.479,
+      "wrong_rate": 0.4555,
+      "illegal_rate": 0.0655,
+      "unparseable_rate": 0.0
+    },
+    "3": {
+      "n": 2000,
+      "correct_rate": 0.4455,
+      "wrong_rate": 0.472,
+      "illegal_rate": 0.0825,
+      "unparseable_rate": 0.0
+    },
+    "4": {
+      "n": 2000,
+      "correct_rate": 0.4195,
+      "wrong_rate": 0.4895,
+      "illegal_rate": 0.091,
+      "unparseable_rate": 0.0
+    },
+    "5": {
+      "n": 2000,
+      "correct_rate": 0.398,
+      "wrong_rate": 0.4965,
+      "illegal_rate": 0.1055,
+      "unparseable_rate": 0.0
+    },
+    "6": {
+      "n": 2000,
+      "correct_rate": 0.384,
+      "wrong_rate": 0.5205,
+      "illegal_rate": 0.0955,
+      "unparseable_rate": 0.0
+    },
+    "7": {
+      "n": 2000,
+      "correct_rate": 0.367,
+      "wrong_rate": 0.5155,
+      "illegal_rate": 0.1175,
+      "unparseable_rate": 0.0
+    }
+  }
+}

@@ -483,3 +483,29 @@ def test_overrides_reach_grpo_config():
                      report_to="none", top_k_off=-1)
     assert kw["beta"] == 0.04 and kw["temperature"] == 1.2 and kw["num_generations"] == 32
     assert kw["per_device_train_batch_size"] * kw["gradient_accumulation_steps"] == 8 * 32
+
+
+def test_entropy_override_and_applied_check():
+    import types
+
+    import yaml
+
+    from src.train_grpo import apply_overrides, check_overrides_applied, grpo_kwargs
+
+    cfg = yaml.safe_load(open("configs/grpo.yaml"))
+    assert cfg["grpo"]["entropy_coef"] == 0.0
+    sampling = yaml.safe_load(open(cfg["sampling_from"]))["sampling"]
+    kw = grpo_kwargs(cfg, sampling, seed=0, dtype="bfloat16", backend="unsloth", max_steps=1, out_dir="/tmp/x",
+                     report_to="none", top_k_off=-1)
+    assert kw["entropy_coef"] == 0.0
+    c, s, ov = apply_overrides(cfg, sampling, beta=0.3, temperature=1.2, entropy_coef=0.03, num_generations=32)
+    assert ov == {"beta": 0.3, "temperature": 1.2, "entropy_coef": 0.03, "num_generations": 32, "grad_accum": 8}
+    kw = grpo_kwargs(c, s, seed=0, dtype="bfloat16", backend="unsloth", max_steps=1, out_dir="/tmp/x",
+                     report_to="none", top_k_off=-1)
+    assert kw["entropy_coef"] == 0.03 and kw["beta"] == 0.3
+    g = types.SimpleNamespace(beta=0.3, temperature=1.2, entropy_coef=0.03, num_generations=32,
+                              gradient_accumulation_steps=8)
+    check_overrides_applied(ov, g)
+    g.entropy_coef = 0.0
+    with pytest.raises(RuntimeError, match="entropy_coef"):
+        check_overrides_applied(ov, g)

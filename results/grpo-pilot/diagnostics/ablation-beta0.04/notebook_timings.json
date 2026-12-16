@@ -1,0 +1,12 @@
+{
+  "variant": "beta0.04",
+  "setup_seconds": 249.7218849658966,
+  "times": {
+    "train_process_s": 2579.6955711841583,
+    "greedy_pool_s": 249.42430305480957,
+    "total_s": 3124.746549129486
+  },
+  "commit": "30d0b18d6484e8c44f70280f51d632f60309cdf7",
+  "same_prompt_order_as_binary": true,
+  "notebook_seconds_so_far": 6374.736941099167
+}
